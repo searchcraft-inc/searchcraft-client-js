@@ -15,6 +15,28 @@ import type {
   SearchHit,
 } from '../types/index.js';
 import { ValidationError } from '../types/index.js';
+import { escapeSpecialChars } from '../utils/validators.js';
+
+/**
+ * `limit` sent with deletes by your own `id`. The engine deletes only the first
+ * `limit` matches of a query (20 when omitted); 10,000 is the page size it uses
+ * for field-match deletes, and covers a document inserted more than once
+ * under the same id.
+ */
+const DELETE_BY_ID_LIMIT = 10000;
+
+/** Most ids {@link DocumentApi.batchDelete} sends in one request. */
+const DELETE_BY_IDS_BATCH_SIZE = 1000;
+
+/**
+ * Builds the `exact` clause text matching your own `id` field. The id is
+ * written as text and escaped, so spaces and query syntax in it cannot widen
+ * the delete to other documents.
+ * @param documentId - The source `id` value.
+ * @returns The clause text, e.g. `id:a\ b`.
+ */
+const idMatch = (documentId: string | number): string =>
+  `id:${escapeSpecialChars(String(documentId))}`;
 
 /**
  * Document API class
@@ -61,8 +83,11 @@ export class DocumentApi {
   }
 
   /**
-   * Deletes a document from an index by its source ID.
-   * Uses DELETE /index/:index/documents/query with query body
+   * Deletes a document from an index by its source ID (your own `id` field).
+   * Uses DELETE /index/:index/documents/query with an escaped `exact` query on
+   * `id` and `limit: 10000`, so every copy of a document inserted more than
+   * once under the same id is removed, and an id containing spaces or query
+   * syntax matches only itself.
    * @param indexName - The name of the index to delete the document from.
    * @param documentId - The source `id` value of the document to delete.
    * @returns A promise resolving to the delete operation result.
@@ -86,11 +111,8 @@ export class DocumentApi {
         method: 'DELETE',
         path,
         body: {
-          query: {
-            exact: {
-              ctx: `id:${documentId}`,
-            },
-          },
+          query: { exact: { ctx: idMatch(documentId) } },
+          limit: DELETE_BY_ID_LIMIT,
         },
         timeout: this.config.timeout,
       },
@@ -146,8 +168,14 @@ export class DocumentApi {
   }
 
   /**
-   * Batch deletes multiple documents by their source IDs.
-   * Uses DELETE /index/:index/documents with field term body
+   * Batch deletes multiple documents by their source IDs (your own `id` field).
+   * Uses DELETE /index/:index/documents/query with one escaped `should` `exact`
+   * clause per id and `limit: 10000`, as {@link delete} does for one id.
+   *
+   * More than 1,000 ids are sent as several requests of at most 1,000 ids
+   * each, one after another; the result then adds up `num_removed` and keeps
+   * the last `detail`. If a request fails, the error is thrown and the
+   * batches sent before it have already been deleted.
    * @param indexName - The name of the index to delete documents from.
    * @param documentIds - A non-empty array of source `id` values to delete.
    * @returns A promise resolving to the delete operation result.
@@ -167,20 +195,36 @@ export class DocumentApi {
     }
 
     const apiKey = getApiKey(this.config, 'write');
-    const path = `${this.config.endpointUrl}/index/${indexName}/documents`;
+    const path = `${this.config.endpointUrl}/index/${indexName}/documents/query`;
 
-    // Delete by field term match for each ID
-    const response = await this.httpClient.request<ApiResponse<DocumentDeleteResponse>>(
-      {
-        method: 'DELETE',
-        path,
-        body: { id: documentIds },
-        timeout: this.config.timeout,
-      },
-      apiKey
-    );
+    const deleteBatch = async (
+      batch: ReadonlyArray<string | number>
+    ): Promise<DocumentDeleteResponse> => {
+      const response = await this.httpClient.request<ApiResponse<DocumentDeleteResponse>>(
+        {
+          method: 'DELETE',
+          path,
+          body: {
+            query: batch.map((id) => ({ occur: 'should', exact: { ctx: idMatch(id) } })),
+            limit: DELETE_BY_ID_LIMIT,
+          },
+          timeout: this.config.timeout,
+        },
+        apiKey
+      );
+      return unwrapData(response);
+    };
 
-    return unwrapData(response);
+    let result = await deleteBatch(documentIds.slice(0, DELETE_BY_IDS_BATCH_SIZE));
+    for (
+      let start = DELETE_BY_IDS_BATCH_SIZE;
+      start < documentIds.length;
+      start += DELETE_BY_IDS_BATCH_SIZE
+    ) {
+      const next = await deleteBatch(documentIds.slice(start, start + DELETE_BY_IDS_BATCH_SIZE));
+      result = { num_removed: result.num_removed + next.num_removed, detail: next.detail };
+    }
+    return result;
   }
 
   /**

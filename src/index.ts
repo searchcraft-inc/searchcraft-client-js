@@ -138,3 +138,5 @@ export {
   QueryBuilder,
   semantic,
 } from './utils/query-builder.js';
+// Export the query-language escape helper
+export { escapeSpecialChars } from './utils/validators.js';

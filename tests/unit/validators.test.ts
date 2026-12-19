@@ -98,6 +98,19 @@ describe('validators', () => {
     it('should handle strings without special characters', () => {
       expect(escapeSpecialChars('test')).toBe('test');
     });
+
+    // fixtures/query-builder/build.json → QRY-020-escape, QRY-020-escape-plain
+    it('escapes every reserved character, including space', () => {
+      expect(escapeSpecialChars('C++ (2nd ed.): "Tips" ~ * !')).toBe(
+        'C\\+\\+\\ \\(2nd\\ ed.\\)\\:\\ \\"Tips\\"\\ \\~\\ \\*\\ \\!'
+      );
+      expect(escapeSpecialChars('dark-fantasy_2024')).toBe('dark-fantasy_2024');
+    });
+
+    it('is exported from the package root', async () => {
+      const root = await import('../../src/index');
+      expect(root.escapeSpecialChars).toBe(escapeSpecialChars);
+    });
   });
 
   describe('validateDateValue', () => {

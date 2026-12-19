@@ -73,9 +73,16 @@ export const validateOffset = (offset: number): number => {
 };
 
 /**
- * Escapes special characters in query strings so they are treated as literals.
- * @param value - The raw query string to escape.
- * @returns The escaped string safe to use in a Searchcraft query.
+ * Escapes the query language's reserved characters so a value is matched
+ * literally: `+`, `,`, `^`, the backtick, `:`, `{`, `}`, `"`, `[`, `]`, `(`,
+ * `)`, `~`, `!`, `\`, `*` and space each get a backslash in front. Use it
+ * for values from user input that go into a clause's `ctx` or a query builder
+ * step; the builder does not escape for you.
+ * @param value - The raw value to escape.
+ * @returns The escaped string, safe to use as a literal in a Searchcraft query.
+ * @example
+ * exact().field('title', escapeSpecialChars('C++ (2nd ed.)')).build();
+ * // { exact: { ctx: 'title:C\\+\\+\\ \\(2nd\\ ed.\\)' } }
  */
 export const escapeSpecialChars = (value: string): string => {
   const specialChars = /[+,^`:{}"[\]()~!\\* ]/g;

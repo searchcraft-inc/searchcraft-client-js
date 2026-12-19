@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentApi } from '../../src/api/documents';
 import type { HttpClient } from '../../src/core/http';
 import type { DocumentWithId } from '../../src/types/index';
@@ -16,6 +16,16 @@ describe('DocumentApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  const deleted = (num_removed: number) => ({
+    status: 200,
+    headers: {},
+    data: { status: 200, data: { num_removed, detail: 'documents deleted.' } },
+  });
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   describe('insert', () => {
     it('should insert a document', async () => {
@@ -85,7 +95,60 @@ describe('DocumentApi', () => {
                 ctx: 'id:123',
               },
             },
+            limit: 10000,
           },
+        }),
+        'test-ingest-key'
+      );
+    });
+
+    // fixtures/requests/documents.json → OPS-021-delete-by-id-string
+    it('sends an exact query on a text id with the page limit', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(1));
+
+      const result = await new DocumentApi(mockConfig, mockHttpClient).delete(
+        createIndexName('products'),
+        'SKU-1'
+      );
+
+      expect(result).toEqual({ num_removed: 1, detail: 'documents deleted.' });
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        {
+          method: 'DELETE',
+          path: 'http://localhost:8000/index/products/documents/query',
+          body: { query: { exact: { ctx: 'id:SKU-1' } }, limit: 10000 },
+          timeout: 30000,
+        },
+        'test-ingest-key'
+      );
+    });
+
+    // fixtures/requests/documents.json → OPS-021-delete-by-id-number
+    it('writes a numeric id as its decimal digits', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(1));
+
+      await new DocumentApi(mockConfig, mockHttpClient).delete(createIndexName('products'), 42);
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: { query: { exact: { ctx: 'id:42' } }, limit: 10000 },
+        }),
+        'test-ingest-key'
+      );
+    });
+
+    // fixtures/requests/documents.json → OPS-021-delete-by-id-with-query-syntax
+    it('escapes spaces and query syntax so they cannot widen the delete', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(0));
+
+      await new DocumentApi(mockConfig, mockHttpClient).delete(
+        createIndexName('products'),
+        'a b:(c)'
+      );
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: { query: { exact: { ctx: 'id:a\\ b\\:\\(c\\)' } }, limit: 10000 },
         }),
         'test-ingest-key'
       );
@@ -151,34 +214,67 @@ describe('DocumentApi', () => {
   });
 
   describe('batchDelete', () => {
-    it('should batch delete documents by field term match', async () => {
-      const mockPayload = {
-        detail: 'deletion request accepted. make sure to commit or rollback.',
-        num_removed: 2,
-      };
-      const mockResponse = {
-        status: 200,
-        headers: {},
-        data: { status: 200, data: mockPayload },
-      };
+    // fixtures/requests/documents.json → OPS-021-delete-by-ids
+    it('sends one escaped should clause per id with the page limit', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(3));
 
-      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(mockResponse);
+      const result = await new DocumentApi(mockConfig, mockHttpClient).batchDelete(
+        createIndexName('products'),
+        ['SKU-1', 'SKU 2', 3]
+      );
 
-      const api = new DocumentApi(mockConfig, mockHttpClient);
-      const indexName = createIndexName('test-index');
-      const documentIds = ['1', '2'];
-
-      const result = await api.batchDelete(indexName, documentIds);
-
-      expect(result).toEqual(mockPayload);
-      expect(mockHttpClient.request).toHaveBeenCalledWith(
-        expect.objectContaining({
+      expect(result).toEqual({ num_removed: 3, detail: 'documents deleted.' });
+      expect(mockHttpClient.request).toHaveBeenCalledTimes(1);
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        {
           method: 'DELETE',
-          path: 'http://localhost:8000/index/test-index/documents',
-          body: { id: documentIds },
-        }),
+          path: 'http://localhost:8000/index/products/documents/query',
+          body: {
+            query: [
+              { occur: 'should', exact: { ctx: 'id:SKU-1' } },
+              { occur: 'should', exact: { ctx: 'id:SKU\\ 2' } },
+              { occur: 'should', exact: { ctx: 'id:3' } },
+            ],
+            limit: 10000,
+          },
+          timeout: 30000,
+        },
         'test-ingest-key'
       );
+    });
+
+    it('splits more than 1,000 ids into requests of at most 1,000 and adds up the results', async () => {
+      vi.mocked(mockHttpClient.request)
+        .mockResolvedValueOnce(deleted(1000))
+        .mockResolvedValueOnce(deleted(1000))
+        .mockResolvedValueOnce(deleted(1));
+      const ids = Array.from({ length: 2001 }, (_, i) => `doc-${i}`);
+
+      const result = await new DocumentApi(mockConfig, mockHttpClient).batchDelete(
+        createIndexName('products'),
+        ids
+      );
+
+      expect(result).toEqual({ num_removed: 2001, detail: 'documents deleted.' });
+      const calls = vi.mocked(mockHttpClient.request).mock.calls;
+      expect(calls).toHaveLength(3);
+      const sent = calls.map(([options]) => options.body as { query: unknown[]; limit: number });
+      expect(sent.map((body) => body.query.length)).toEqual([1000, 1000, 1]);
+      expect(sent.every((body) => body.limit === 10000)).toBe(true);
+      expect(sent[0]?.query[0]).toEqual({ occur: 'should', exact: { ctx: 'id:doc-0' } });
+      expect(sent[2]?.query[0]).toEqual({ occur: 'should', exact: { ctx: 'id:doc-2000' } });
+    });
+
+    it('stops at the first failed request and throws its error', async () => {
+      vi.mocked(mockHttpClient.request)
+        .mockResolvedValueOnce(deleted(1000))
+        .mockRejectedValueOnce(new Error('boom'));
+      const ids = Array.from({ length: 2500 }, (_, i) => i);
+
+      await expect(
+        new DocumentApi(mockConfig, mockHttpClient).batchDelete(createIndexName('products'), ids)
+      ).rejects.toThrow('boom');
+      expect(mockHttpClient.request).toHaveBeenCalledTimes(2);
     });
 
     it('should throw ValidationError if documentIds array is empty', async () => {
