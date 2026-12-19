@@ -33,7 +33,7 @@ export const createDocumentId = (id: string): DocumentId => id as DocumentId;
 /**
  * Query mode types
  */
-export type QueryMode = 'fuzzy' | 'exact' | 'dynamic';
+export type QueryMode = 'fuzzy' | 'exact' | 'dynamic' | 'semantic';
 
 /**
  * Occur parameter for boolean queries

@@ -4,9 +4,12 @@ import {
   createDynamicQuery,
   createExactQuery,
   createFuzzyQuery,
+  createSemanticQuery,
   dynamic,
   exact,
   fuzzy,
+  QueryBuilder,
+  semantic,
 } from '../../src/utils/query-builder';
 
 describe('QueryBuilder', () => {
@@ -24,6 +27,27 @@ describe('QueryBuilder', () => {
     it('should create a dynamic query', () => {
       const query = dynamic().term('test').build();
       expect(query).toEqual({ dynamic: { ctx: 'test' } });
+    });
+
+    // fixtures/query-builder/build.json → QRY-010-semantic
+    it('should create a semantic request from natural language', () => {
+      const request = semantic().term('movies about a man who loses his memory').buildRequest();
+      expect(request).toEqual({
+        query: { semantic: { ctx: 'movies about a man who loses his memory' } },
+      });
+    });
+
+    it('QueryBuilder.semantic() is the same mode as semantic()', () => {
+      expect(QueryBuilder.semantic().term('tom hanks movies').build()).toEqual(
+        semantic().term('tom hanks movies').build()
+      );
+    });
+
+    it('should put occur beside a semantic clause', () => {
+      expect(semantic().term('tom hanks movies').occur('should').build()).toEqual({
+        occur: 'should',
+        semantic: { ctx: 'tom hanks movies' },
+      });
     });
   });
 
@@ -188,6 +212,12 @@ describe('QueryBuilder', () => {
 
     it('should create simple dynamic query', () => {
       expect(createDynamicQuery('test')).toEqual({ dynamic: { ctx: 'test' } });
+    });
+
+    it('should create simple semantic query', () => {
+      expect(createSemanticQuery('tom hanks movies')).toEqual({
+        semantic: { ctx: 'tom hanks movies' },
+      });
     });
   });
 });

@@ -258,6 +258,7 @@ describe('IndexApi', () => {
   });
 
   describe('getCapabilities', () => {
+    // fixtures/requests/indexes.json → OPS-033-capabilities
     it('should GET /index/:index/capabilities and return AI capability flags', async () => {
       const mockData = {
         ai: {
@@ -265,6 +266,9 @@ describe('IndexApi', () => {
           searchSummaryConfigured: true,
           llmProviderConfigured: true,
           llmModelConfigured: false,
+          semanticSearchConfigured: true,
+          intentDetectionModelConfigured: true,
+          futureFlag: true,
         },
       };
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
