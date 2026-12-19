@@ -52,6 +52,11 @@ describe('Error Classes', () => {
     it('should use default message', () => {
       const error = new AuthenticationError();
       expect(error.message).toBe('Authentication failed');
+      expect(error.statusCode).toBe(401);
+    });
+
+    it('should keep a 403 status', () => {
+      expect(new AuthenticationError('Forbidden', 403).statusCode).toBe(403);
     });
   });
 

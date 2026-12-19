@@ -18,11 +18,13 @@ export class SearchcraftError extends Error {
 }
 
 /**
- * Error thrown when authentication fails
+ * Error thrown when authentication fails: the server answered 401 (missing,
+ * unknown or inactive key, or a key without the permission the route needs)
+ * or 403. `statusCode` holds the status the server sent.
  */
 export class AuthenticationError extends SearchcraftError {
-  constructor(message = 'Authentication failed') {
-    super(message, 'AUTHENTICATION_ERROR', 401);
+  constructor(message = 'Authentication failed', statusCode = 401) {
+    super(message, 'AUTHENTICATION_ERROR', statusCode);
     this.name = 'AuthenticationError';
     Object.setPrototypeOf(this, AuthenticationError.prototype);
   }
