@@ -107,6 +107,11 @@ describe('validators', () => {
       expect(escapeSpecialChars('dark-fantasy_2024')).toBe('dark-fantasy_2024');
     });
 
+    // fixtures/query-builder/build.json → QRY-020-escape-comparison-and-quote
+    it('escapes the comparison signs and the single quote', () => {
+      expect(escapeSpecialChars(">10 <=5 O'Brien")).toBe("\\>10\\ \\<=5\\ O\\'Brien");
+    });
+
     it('is exported from the package root', async () => {
       const root = await import('../../src/index');
       expect(root.escapeSpecialChars).toBe(escapeSpecialChars);

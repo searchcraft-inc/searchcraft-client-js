@@ -459,7 +459,7 @@ await client.documents.batchInsert(indexName, [
   { id: '2', title: 'Product 2' },
 ]);
 
-// Batch delete documents by their ids (more than 1,000 ids are sent in several requests)
+// Batch delete documents by their ids (a repeated id is sent once; more than 1,000 ids are sent in several requests)
 await client.documents.batchDelete(indexName, ['1', '2']);
 
 // Delete all documents from an index

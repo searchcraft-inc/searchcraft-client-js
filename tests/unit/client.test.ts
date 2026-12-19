@@ -308,6 +308,47 @@ describe('wire contract (default HTTP client)', () => {
     });
   });
 
+  // fixtures/requests/documents.json → OPS-021-delete-by-id-comparison
+  it('delete by id: a comparison sign is escaped, so the id is not read as a range', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ status: 200, data: { num_removed: 1, detail: 'documents deleted.' } })
+    );
+
+    await client().documents.delete(createIndexName('products'), '>10');
+
+    const request = sentRequest();
+    expect(request.method).toBe('DELETE');
+    expect(request.url).toBe('https://sc.test/index/products/documents/query');
+    expect(request.headers.get('authorization')).toBe('ingest-key');
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+      String.raw`{"query":{"exact":{"ctx":"id:\\>10"}},"limit":10000}`
+    );
+    expect(request.body).toEqual({ query: { exact: { ctx: 'id:\\>10' } }, limit: 10000 });
+  });
+
+  // fixtures/requests/documents.json → OPS-021-delete-by-ids-repeated
+  it('delete by ids: a repeated id is sent once; 3 and "3" are the same id', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ status: 200, data: { num_removed: 2, detail: 'documents deleted.' } })
+    );
+
+    const result = await client().documents.batchDelete(createIndexName('products'), [
+      'SKU-1',
+      3,
+      'SKU-1',
+      '3',
+    ]);
+
+    expect(result).toEqual({ num_removed: 2, detail: 'documents deleted.' });
+    expect(sentRequest().body).toEqual({
+      query: [
+        { occur: 'should', exact: { ctx: 'id:SKU-1' } },
+        { occur: 'should', exact: { ctx: 'id:3' } },
+      ],
+      limit: 10000,
+    });
+  });
+
   // fixtures/requests/auth.json → OPS-073-check-insufficient
   it('check permissions: a 403 is false', async () => {
     fetchMock.mockResolvedValueOnce(

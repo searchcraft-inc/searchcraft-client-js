@@ -88,6 +88,9 @@ export class DocumentApi {
    * `id` and `limit: 10000`, so every copy of a document inserted more than
    * once under the same id is removed, and an id containing spaces or query
    * syntax matches only itself.
+   *
+   * One request removes at most 10,000 documents. When the result reports a
+   * `num_removed` of 10,000, more copies may remain: commit, then delete again.
    * @param indexName - The name of the index to delete the document from.
    * @param documentId - The source `id` value of the document to delete.
    * @returns A promise resolving to the delete operation result.
@@ -170,12 +173,19 @@ export class DocumentApi {
   /**
    * Batch deletes multiple documents by their source IDs (your own `id` field).
    * Uses DELETE /index/:index/documents/query with one escaped `should` `exact`
-   * clause per id and `limit: 10000`, as {@link delete} does for one id.
+   * clause per id and `limit: 10000`, as {@link delete} does for one id. A
+   * repeated id is sent once, in the position of its first occurrence; ids are
+   * compared by their escaped clause text, so `3` and `'3'` are the same id.
+   *
+   * One request removes at most 10,000 documents. When a request reports a
+   * `num_removed` of 10,000, more may remain: commit, then delete again.
    *
    * More than 1,000 ids are sent as several requests of at most 1,000 ids
    * each, one after another; the result then adds up `num_removed` and keeps
-   * the last `detail`. If a request fails, the error is thrown and the
-   * batches sent before it have already been deleted.
+   * the last `detail`. Because `num_removed` is the sum of the requests'
+   * counts, a document matched by two different ids in different requests
+   * counts twice until the deletes are committed. If a request fails, the
+   * error is thrown and the batches sent before it have already been deleted.
    * @param indexName - The name of the index to delete documents from.
    * @param documentIds - A non-empty array of source `id` values to delete.
    * @returns A promise resolving to the delete operation result.
@@ -197,15 +207,18 @@ export class DocumentApi {
     const apiKey = getApiKey(this.config, 'write');
     const path = `${this.config.endpointUrl}/index/${indexName}/documents/query`;
 
-    const deleteBatch = async (
-      batch: ReadonlyArray<string | number>
-    ): Promise<DocumentDeleteResponse> => {
+    // A Set keeps first-occurrence order. Until a commit, a later request
+    // counts a document an earlier one already deleted, so a repeated id in a
+    // later batch would inflate `num_removed`.
+    const clauses = [...new Set(documentIds.map(idMatch))];
+
+    const deleteBatch = async (batch: ReadonlyArray<string>): Promise<DocumentDeleteResponse> => {
       const response = await this.httpClient.request<ApiResponse<DocumentDeleteResponse>>(
         {
           method: 'DELETE',
           path,
           body: {
-            query: batch.map((id) => ({ occur: 'should', exact: { ctx: idMatch(id) } })),
+            query: batch.map((ctx) => ({ occur: 'should', exact: { ctx } })),
             limit: DELETE_BY_ID_LIMIT,
           },
           timeout: this.config.timeout,
@@ -215,13 +228,13 @@ export class DocumentApi {
       return unwrapData(response);
     };
 
-    let result = await deleteBatch(documentIds.slice(0, DELETE_BY_IDS_BATCH_SIZE));
+    let result = await deleteBatch(clauses.slice(0, DELETE_BY_IDS_BATCH_SIZE));
     for (
       let start = DELETE_BY_IDS_BATCH_SIZE;
-      start < documentIds.length;
+      start < clauses.length;
       start += DELETE_BY_IDS_BATCH_SIZE
     ) {
-      const next = await deleteBatch(documentIds.slice(start, start + DELETE_BY_IDS_BATCH_SIZE));
+      const next = await deleteBatch(clauses.slice(start, start + DELETE_BY_IDS_BATCH_SIZE));
       result = { num_removed: result.num_removed + next.num_removed, detail: next.detail };
     }
     return result;

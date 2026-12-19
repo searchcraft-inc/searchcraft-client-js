@@ -75,9 +75,16 @@ export const validateOffset = (offset: number): number => {
 /**
  * Escapes the query language's reserved characters so a value is matched
  * literally: `+`, `,`, `^`, the backtick, `:`, `{`, `}`, `"`, `[`, `]`, `(`,
- * `)`, `~`, `!`, `\`, `*` and space each get a backslash in front. Use it
- * for values from user input that go into a clause's `ctx` or a query builder
- * step; the builder does not escape for you.
+ * `)`, `~`, `!`, `\`, `*`, space, `<`, `>` and `'` each get a backslash in
+ * front. The Search page does not list `<`, `>` and `'`, but the engine's
+ * parser reads `field:>v` and `field:<v` as open ranges and an unescaped `'`
+ * as the start of a quoted phrase. Use it for values from user input that go
+ * into a clause's `ctx` or a query builder step; the builder does not escape
+ * for you.
+ *
+ * Two values still fail after escaping, with a 400 rather than a wider match:
+ * one that starts with `-`, and one that starts and ends with `/` (a regular
+ * expression, which the engine refuses).
  * @param value - The raw value to escape.
  * @returns The escaped string, safe to use as a literal in a Searchcraft query.
  * @example
@@ -85,7 +92,7 @@ export const validateOffset = (offset: number): number => {
  * // { exact: { ctx: 'title:C\\+\\+\\ \\(2nd\\ ed.\\)' } }
  */
 export const escapeSpecialChars = (value: string): string => {
-  const specialChars = /[+,^`:{}"[\]()~!\\* ]/g;
+  const specialChars = /[+,^`:{}"[\]()~!\\* <>']/g;
   return value.replace(specialChars, '\\$&');
 };
 
