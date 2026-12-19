@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig, getApiKey, validateConfig } from '../../src/core/config';
+import { createConfig, getApiKey, getPublicApiKey, validateConfig } from '../../src/core/config';
 import { ConfigurationError, createApiKey } from '../../src/types/index';
 
 describe('config', () => {
@@ -150,6 +150,27 @@ describe('config', () => {
       });
 
       expect(() => getApiKey(config, 'admin')).toThrow(ConfigurationError);
+    });
+  });
+
+  describe('getPublicApiKey', () => {
+    it('returns the read key when one is configured', () => {
+      const config = createConfig({
+        endpointUrl: 'http://localhost:8000',
+        readKey: createApiKey('test-read-key'),
+      });
+
+      expect(getPublicApiKey(config)).toBe('test-read-key');
+    });
+
+    it('returns undefined instead of failing when no read key is configured', () => {
+      const config = createConfig({
+        endpointUrl: 'http://localhost:8000',
+        ingestKey: createApiKey('test-ingest-key'),
+        adminKey: createApiKey('test-admin-key'),
+      });
+
+      expect(getPublicApiKey(config)).toBeUndefined();
     });
   });
 });

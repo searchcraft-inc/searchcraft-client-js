@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IndexApi } from '../../src/api/indices';
 import type { HttpClient } from '../../src/core/http';
-import { createApiKey, createIndexName } from '../../src/types/index';
+import type { IndexConfig } from '../../src/types/index';
+import { ConfigurationError, createApiKey, createIndexName } from '../../src/types/index';
 
 describe('IndexApi', () => {
   const mockConfig = {
@@ -16,6 +17,12 @@ describe('IndexApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  const ok = (data: string) => ({ status: 200, data: { status: 200, data }, headers: {} });
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   describe('list', () => {
     it('should list all index names', async () => {
@@ -84,8 +91,18 @@ describe('IndexApi', () => {
             override_if_exists: false,
           },
         }),
-        'test-ingest-key'
+        'test-admin-key'
       );
+    });
+
+    // fixtures/config/key-selection.json → KEY-010-create-index-uses-admin-slot
+    it('fails before sending when no admin key is configured, even with an ingest key', async () => {
+      const api = new IndexApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(api.create(createIndexName('new-index'), { fields: {} })).rejects.toThrow(
+        new ConfigurationError('adminKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
 
     it('should set override_if_exists when asked to overwrite', async () => {
@@ -106,7 +123,7 @@ describe('IndexApi', () => {
           path: 'http://localhost:8000/index',
           body: { index: { name: 'new-index' }, override_if_exists: true },
         }),
-        'test-ingest-key'
+        'test-admin-key'
       );
     });
   });
@@ -204,8 +221,15 @@ describe('IndexApi', () => {
           method: 'DELETE',
           path: 'http://localhost:8000/index/old-index',
         }),
-        'test-ingest-key'
+        'test-admin-key'
       );
+    });
+
+    it('fails before sending when no admin key is configured, even with an ingest key', async () => {
+      const api = new IndexApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(api.delete(createIndexName('old-index'))).rejects.toThrow(ConfigurationError);
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 
@@ -305,80 +329,153 @@ describe('IndexApi', () => {
     });
   });
 
-  describe('AI config on create/update (engine 0.10.0)', () => {
-    it('should use the admin key when ai_enabled is set in a create payload', async () => {
-      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
-        status: 200,
-        data: { status: 200, data: 'index created' },
-        headers: {},
-      });
+  // fixtures/requests/indexes.json → KEY-011-*, fixtures/config/key-selection.json → KEY-011-*
+  describe('key choice for AI settings (KEY-011)', () => {
+    const aiBlock = {
+      llm_provider: 'bedrock' as const,
+      llm_region: 'us-east-1',
+      intent_detection_model: 'global.anthropic.claude-haiku-4-5-20251001-v1:0',
+      search_summary: { model: 'global.anthropic.claude-haiku-4-5-20251001-v1:0' },
+    };
 
-      const api = new IndexApi(mockConfig, mockHttpClient);
-      const indexName = createIndexName('ai-index');
-      const indexConfig = {
-        search_fields: ['title'],
-        fields: {},
-        ai_enabled: true,
-        ai: {
-          llm_provider: 'anthropic' as const,
-          llm_api_key: 'sk-123',
-          search_summary: {
-            model: 'claude-sonnet-4-6',
-            temperature: 0.2,
-          },
-        },
-      };
+    it('create always uses the admin key, with or without AI settings', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index created.'));
+      const indexConfig: IndexConfig = { search_fields: ['title'], ai_enabled: true, ai: aiBlock };
 
-      await api.create(indexName, indexConfig);
+      await new IndexApi(mockConfig, mockHttpClient).create(
+        createIndexName('ai-index'),
+        indexConfig
+      );
 
-      expect(mockHttpClient.request).toHaveBeenCalledWith(
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
         expect.objectContaining({
           method: 'POST',
           path: 'http://localhost:8000/index',
-          body: {
-            index: { name: 'ai-index', ...indexConfig },
-            override_if_exists: false,
-          },
+          body: { index: { name: 'ai-index', ...indexConfig }, override_if_exists: false },
         }),
         'test-admin-key'
       );
     });
 
-    it('should use the admin key when patching ai_enabled', async () => {
-      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
-        status: 200,
-        data: { status: 200, data: 'index updated' },
-        headers: {},
+    it('replace with ai_enabled and ai uses the admin key and sends them inside index', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index schema replaced'));
+      const indexConfig: IndexConfig = {
+        fields: { title: { type: 'text' } },
+        ai_enabled: true,
+        ai: aiBlock,
+      };
+
+      const result = await new IndexApi(mockConfig, mockHttpClient).replace(
+        createIndexName('products'),
+        indexConfig
+      );
+
+      expect(result).toBe('index schema replaced');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          method: 'PUT',
+          path: 'http://localhost:8000/index/products',
+          body: { index: { name: 'products', ...indexConfig }, override_if_exists: true },
+        }),
+        'test-admin-key'
+      );
+    });
+
+    it('replace with only ai (no ai_enabled) uses the admin key', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index schema replaced'));
+
+      await new IndexApi(mockConfig, mockHttpClient).replace(createIndexName('products'), {
+        fields: { title: { type: 'text' } },
+        ai: aiBlock,
       });
 
-      const api = new IndexApi(mockConfig, mockHttpClient);
-      await api.update(createIndexName('ai-index'), { ai_enabled: false });
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'PUT' }),
+        'test-admin-key'
+      );
+    });
 
-      expect(mockHttpClient.request).toHaveBeenCalledWith(
+    it('update with ai uses the admin key and sends the block at the top level', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index updated'));
+
+      const result = await new IndexApi(mockConfig, mockHttpClient).update(
+        createIndexName('products'),
+        { ai: aiBlock }
+      );
+
+      expect(result).toBe('index updated');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
         expect.objectContaining({
           method: 'PATCH',
-          body: { ai_enabled: false },
+          path: 'http://localhost:8000/index/products',
+          body: { ai: aiBlock },
         }),
         'test-admin-key'
       );
     });
 
-    it('should still use the ingest key when only ai config (without ai_enabled) is patched', async () => {
-      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
-        status: 200,
-        data: { status: 200, data: 'index updated' },
-        headers: {},
+    it('presence decides, not value: update with ai_enabled false uses the admin key', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index updated'));
+
+      await new IndexApi(mockConfig, mockHttpClient).update(createIndexName('products'), {
+        ai_enabled: false,
       });
 
-      const api = new IndexApi(mockConfig, mockHttpClient);
-      await api.update(createIndexName('ai-index'), {
-        ai: { llm_provider: 'openai' as const, llm_api_key: 'sk-abc' },
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'PATCH', body: { ai_enabled: false } }),
+        'test-admin-key'
+      );
+    });
+
+    it('a member set to undefined is not sent, so it does not switch to the admin key', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(ok('index updated'));
+
+      await new IndexApi(mockConfig, mockHttpClient).update(createIndexName('products'), {
+        search_fields: ['title'],
+        ai: undefined,
+        ai_enabled: undefined,
       });
 
-      expect(mockHttpClient.request).toHaveBeenCalledWith(
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
         expect.objectContaining({ method: 'PATCH' }),
         'test-ingest-key'
       );
+    });
+
+    it('update with AI settings and no admin key fails before sending, even with an ingest key', async () => {
+      const api = new IndexApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(api.update(createIndexName('products'), { ai_enabled: true })).rejects.toThrow(
+        new ConfigurationError('adminKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('replace with AI settings and no admin key fails before sending', async () => {
+      const api = new IndexApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.replace(createIndexName('products'), { fields: {}, ai: aiBlock })
+      ).rejects.toThrow(ConfigurationError);
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('replace without AI settings and no ingest key fails before sending, even with an admin key', async () => {
+      const api = new IndexApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.replace(createIndexName('products'), { fields: { title: { type: 'text' } } })
+      ).rejects.toThrow(new ConfigurationError('ingestKey is required for this operation'));
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('update without AI settings and no ingest key fails before sending, even with an admin key', async () => {
+      const api = new IndexApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.update(createIndexName('products'), { search_fields: ['title'] })
+      ).rejects.toThrow(ConfigurationError);
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 });

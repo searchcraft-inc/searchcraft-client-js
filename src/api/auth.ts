@@ -70,10 +70,16 @@ export class AuthApi {
   /**
    * Checks whether the configured admin key carries all of the given permission bits.
    * Uses GET /auth/key/check/:permission
+   *
+   * A 403 means the key is valid but lacks a requested bit, and returns `false`.
+   * A 401 means the key itself is missing, unknown or inactive, and is thrown
+   * as an {@link AuthenticationError}, so an invalid key never looks like a
+   * valid key that merely lacks a permission.
    * @param permissionFlags - A bitmask built from the `permissions` constants.
-   * @returns A promise resolving to true when the key carries every requested bit.
+   * @returns A promise resolving to true when the key carries every requested bit, false on a 403.
    * @throws {ConfigurationError} When `adminKey` is not set in the client configuration.
-   * @throws {ApiError} When the server returns a non-2xx response other than 403.
+   * @throws {AuthenticationError} When the server answers 401 (the key is not valid).
+   * @throws {ApiError} When the server returns any other non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async checkKeyPermissions(permissionFlags: number): Promise<boolean> {
@@ -86,8 +92,9 @@ export class AuthApi {
       );
       return true;
     } catch (error) {
-      // A key that simply lacks the permission is a 403, not a failure.
-      if (error instanceof AuthenticationError) return false;
+      // A key that simply lacks the permission is a 403, not a failure. A 401
+      // (invalid key) is reported like any other authentication failure.
+      if (error instanceof AuthenticationError && error.statusCode === 403) return false;
       throw error;
     }
   }

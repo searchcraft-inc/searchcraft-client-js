@@ -42,5 +42,26 @@ describe('HealthApi', () => {
         'test-read-key'
       );
     });
+
+    // fixtures/config/key-selection.json → KEY-010-health-without-read-key
+    it('is public: with no read key it is sent without a key rather than failing', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: { status: 200, data: 'Searchcraft is healthy.' },
+      });
+
+      const api = new HealthApi(
+        { endpointUrl: 'http://localhost:8000', ingestKey: createApiKey('test-ingest-key') },
+        mockHttpClient
+      );
+      const result = await api.check();
+
+      expect(result.data).toBe('Searchcraft is healthy.');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/healthcheck' }),
+        undefined
+      );
+    });
   });
 });

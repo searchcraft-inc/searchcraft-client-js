@@ -72,9 +72,28 @@ export interface ApiErrorResponse {
  */
 export interface SearchcraftConfig {
   readonly endpointUrl: string;
+  /**
+   * Key for searching and reading: searches, summaries, index and federation
+   * reads and capabilities, document reads by internal ID, measure event
+   * tracking and dashboards. A `READ` key; summaries and `semantic` queries
+   * need it to carry the `AI` add-on (`READ | AI`), dashboards the `ANALYTICS`
+   * add-on. Federation operations need a read key created for that federation.
+   * Also sent, when set, to the public health and measure status routes.
+   */
   readonly readKey?: ApiKey;
+  /**
+   * Key for writes: documents, transactions, synonyms and stop words (reads
+   * included), creating federations, and replacing or patching an index when
+   * the change carries no AI settings (`ai` / `ai_enabled`). An `INGEST` key.
+   */
   readonly ingestKey?: ApiKey;
-  /** Admin key required for authentication management endpoints (self-hosted only) */
+  /**
+   * Key for administration (self-hosted only): creating and deleting indexes,
+   * replacing or patching an index when the change carries `ai` or
+   * `ai_enabled`, updating and deleting federations, and key management.
+   * An `ADMIN` key, except that creating an index needs a `SUPER_USER` key.
+   * Not needed for Searchcraft Cloud.
+   */
   readonly adminKey?: ApiKey;
   readonly timeout?: number;
   readonly headers?: Readonly<Record<string, string>>;

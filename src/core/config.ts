@@ -87,3 +87,13 @@ export const getApiKey = (
 
   return key;
 };
+
+/**
+ * Gets the key to send to a public route (`GET /healthcheck`, `GET /measure/status`).
+ * These routes need no key: the read key is sent when one is configured, and no
+ * `Authorization` header otherwise. It never raises a missing-key error.
+ * @param config - The client configuration containing the API keys.
+ * @returns The read key, or `undefined` when none is configured.
+ */
+export const getPublicApiKey = (config: Readonly<SearchcraftConfig>): ApiKey | undefined =>
+  config.readKey || undefined;

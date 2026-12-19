@@ -101,13 +101,26 @@ describe('AuthApi', () => {
       );
     });
 
+    // fixtures/requests/auth.json → OPS-073-check-insufficient
     it('should map a 403 to false rather than throwing', async () => {
       vi.mocked(mockHttpClient.request).mockRejectedValueOnce(
-        new AuthenticationError('Key has insufficient permissions.')
+        new AuthenticationError('Key has insufficient permissions.', 403)
       );
 
       const api = new AuthApi(mockConfig, mockHttpClient);
       expect(await api.checkKeyPermissions(permissions.READ_ANALYTICS)).toBe(false);
+    });
+
+    // fixtures/requests/auth.json → OPS-073-check-invalid-key
+    it('should throw on a 401, so an invalid key does not look like a missing permission', async () => {
+      vi.mocked(mockHttpClient.request).mockRejectedValueOnce(
+        new AuthenticationError('invalid key provided', 401)
+      );
+
+      const api = new AuthApi(mockConfig, mockHttpClient);
+      const error = await api.checkKeyPermissions(permissions.SEARCH).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(AuthenticationError);
+      expect(error).toMatchObject({ statusCode: 401, message: 'invalid key provided' });
     });
   });
 
