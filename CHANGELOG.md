@@ -2,12 +2,47 @@
 
 ## Unreleased
 
+Brings the client in line with Searchcraft engine 0.12.0. Rule IDs refer to the
+Searchcraft client specification.
+
 ### Added
 
+- `SearchApi.searchFederationSummary(federationName, request, options?)` streams an AI summary of a federated search from `POST /federation/:federation/search/summary` (engine 0.12.0+), with the same events, cancellation and limit checks as `searchSummary()`. It uses the read key, which must be a key created for the federation that also carries the `AI` add-on (OPS-012, OPS-041).
+- `FederationApi.getCapabilities(federationName)` returns the federation's own AI capability flags from `GET /federation/:federation/capabilities` (engine 0.12.0+), using the read key. New type: `FederationCapabilities` (OPS-033).
+- The `semantic` query kind (engine 0.12.0+): `SemanticQuery` and `SemanticClause` types, `semantic` on `QueryWithOccur`, `'semantic'` in `QueryMode`, and `QueryBuilder.semantic()`, `semantic()` and `createSemanticQuery()` (OPS-010, QRY-010). A semantic search needs a read key with the `AI` add-on; the engine checks this.
+- `SearchResponseData.semantic` (`SemanticSearchInfo`: `original_query`, `detected_intent`, `bm25_keywords`, `intent_cached`, each optional), present when the request had a `semantic` clause (OPS-011). The `facets` doc comment notes that the engine may omit `facets` when nothing matched.
+- `facets` (boolean) and `facet_depth` (number) search options, sent only when set; the client does not check `facet_depth` (OPS-010).
+- Optional `semanticSearchConfigured` and `intentDetectionModelConfigured` flags on `AICapabilities` (OPS-033).
+- `AIConfig.intent_detection_model` (OPS-032).
+- `ai_enabled` and `ai` on `FederationRequest` and `Federation` (`ai` may be `null` in responses) (OPS-040).
+- `escapeSpecialChars()` is exported from the package root, for values from user input that go into a query (QRY-020).
+- `SearchRequest.query` arrays accept any clause, with or without `occur`, so a `semantic` clause can sit in an array without one.
 - **Request cancellation.** `SearchApi.searchIndex()`, `searchFederation()`, and `searchSummary()` accept an optional `{ signal }` (`RequestOptions`) argument. Aborting the `AbortSignal` cancels the request, and for `searchSummary()` also the stream while it is being read.
 - `RequestAbortedError` (`code: 'REQUEST_ABORTED'`) is thrown when a request is cancelled by the caller. It is deliberately not a `NetworkError`, so timeouts and network failures remain distinguishable from intentional aborts. The signal's `reason` is exposed as `error.reason`.
 - New types: `RequestOptions`. `HttpRequestOptions` gains an optional `signal`, so custom `HttpClient` implementations can honour it.
 - `permissionPresets.AI` (`LLM_RAG_SUMMARIES`, `64`) and `permissionPresets.ANALYTICS` (`READ_ANALYTICS`, `256`). These are add-ons, combined with a level using bitwise OR, e.g. `permissionPresets.READ | permissionPresets.AI` for a public key that can request AI summaries.
+
+### Changed
+
+Key selection now follows the permissions engine 0.12.0 requires (KEY-010, KEY-011). The client never falls back to another key: a call whose key is not configured throws `ConfigurationError` before sending (KEY-002, KEY-003). Configure the key each call now uses before upgrading.
+
+- **Breaking:** `indices.create()` always uses `adminKey` (it used `ingestKey` unless the config had `ai_enabled`). Engine 0.12.0 lets only a key holding every permission create an index, so the `adminKey` of a client that creates indexes must be a `SUPER_USER` key.
+- **Breaking:** `indices.delete()` uses `adminKey` (was `ingestKey`, which the engine rejects).
+- **Breaking:** `indices.replace()` and `indices.update()` use `adminKey` when the config or patch has an `ai` or `ai_enabled` member, whatever its value, and `ingestKey` otherwise. Previously only `ai_enabled` switched to the admin key, so a patch carrying only `ai` was rejected by the engine and a replace carrying only `ai` silently kept the stored AI settings.
+- **Breaking:** `synonyms.get()`, `stopwords.get()`, `stopwords.getDefaults()` and `federations.listByOrganization()` use `ingestKey` (was `readKey`, which the engine rejects for these routes).
+- **Breaking:** `federations.update()` and `federations.delete()` use `adminKey` (was `ingestKey`, which an unscoped key cannot use on these routes).
+- **Breaking:** `measure.trackEvent()` and `measure.trackBatch()` use `readKey` (was `ingestKey`), so browser code holding only a read key can record events.
+- `health.check()` and `measure.getStatus()` no longer require `readKey`: they send it when configured, and no `Authorization` header otherwise.
+- **Breaking:** for custom `HttpClient` implementations, the `apiKey` argument of `request()` and `stream()` is now optional. `undefined` means send no `Authorization` header, which the client does only for the two public routes above.
+- Summary requests set `Accept: text/event-stream` in the request options, and the default HTTP client's `stream()` replaces any other `Accept` header with it. From engine 0.12.0 a summary request that prefers `application/json` gets one JSON document instead of a stream (SSE-001).
+- `AuthenticationError` keeps the status the server sent: `statusCode` is `403` for a 403 (it was always `401`). The constructor takes the status as an optional second argument.
+- Doc comments: `indices.replace()` deletes every document in the index; index capabilities need the read key; `federations.create()` creates or updates; federation calls state the federation scoping rule (OPS-031, OPS-041); `SUPER_USER` and the permission bits describe engine 0.12.0 (PRM-013).
+
+### Fixed
+
+- **`documents.delete()` could delete more than one document.** The id was sent unescaped, so an id with a space or query syntax widened the delete (`a b` also matched `b` in the default search fields), and without a `limit` only the first 20 matches were removed. The id is now escaped and `limit: 10000` is sent (OPS-021).
+- **`documents.batchDelete()` deleted nothing for text ids** such as `SKU-1`: it used the field-match route, which compares raw values with the indexed terms. It now sends `DELETE /index/:index/documents/query` with one escaped `should` clause per id and `limit: 10000`, splitting more than 1,000 ids into several requests whose results are added up (OPS-021).
+- **Breaking:** `auth.checkKeyPermissions()` returns `false` only for a 403. A 401 (missing, unknown or inactive key) now throws `AuthenticationError` instead of returning `false`, so an invalid key no longer looks like a valid key without the permission (OPS-073).
 
 ### Removed
 
