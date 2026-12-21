@@ -86,8 +86,15 @@ export class DocumentApi {
    * Deletes a document from an index by its source ID (your own `id` field).
    * Uses DELETE /index/:index/documents/query with an escaped `exact` query on
    * `id` and `limit: 10000`, so copies of a document inserted more than once
-   * under the same id are removed too, and an id containing whitespace or
-   * query syntax matches only itself (see {@link escapeSpecialChars}).
+   * under the same id are removed too, and whitespace or query syntax in the
+   * id cannot widen the query (see {@link escapeSpecialChars}).
+   *
+   * On a `text` id field (the usual case) the match is by words, not the
+   * whole id: the field's tokenizer splits ids at spaces and punctuation and
+   * lower-cases them, and the query matches every document whose id contains
+   * the given id's words in order. So `delete(index, '1')` also removes
+   * `SKU-1`, and `delete(index, 'OR')` also removes `Or-1`. To delete one
+   * particular document, use {@link deleteByInternalId}.
    *
    * One request removes at most 10,000 documents. When the result reports a
    * `num_removed` of 10,000, more copies may remain: commit, then delete again.
@@ -176,6 +183,10 @@ export class DocumentApi {
    * clause per id and `limit: 10000`, as {@link delete} does for one id. A
    * repeated id is sent once, in the position of its first occurrence; ids are
    * compared by their escaped clause text, so `3` and `'3'` are the same id.
+   *
+   * On a `text` id field each id matches by words, not the whole id, as
+   * described for {@link delete}: `batchDelete(index, ['1'])` also removes
+   * `SKU-1`.
    *
    * One request removes at most 10,000 documents, counting every copy of
    * every id in it.

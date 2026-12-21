@@ -451,7 +451,9 @@ await client.documents.insert(indexName, {
   price: 99.99,
 });
 
-// Delete a document by its id (your own `id` field, not the internal document_id)
+// Delete a document by its id (your own `id` field, not the internal document_id).
+// On a `text` id field this matches by words: '123' also deletes 'SKU-123'.
+// To delete one particular document, use deleteByInternalId().
 await client.documents.delete(indexName, '123');
 
 // Batch insert documents
@@ -720,9 +722,9 @@ console.log('Message:', health.data);    // "Searchcraft is healthy."
 ### Document API
 
 - `insert(indexName: IndexName, document: DocumentWithId): Promise<DocumentOperationResponse>` - Insert a document
-- `delete(indexName: IndexName, documentId: string | number): Promise<DocumentDeleteResponse>` - Delete a document by id
+- `delete(indexName: IndexName, documentId: string | number): Promise<DocumentDeleteResponse>` - Delete documents by id; on a `text` id field the match is by words, not the whole id
 - `batchInsert(indexName: IndexName, documents: DocumentWithId[]): Promise<DocumentOperationResponse>` - Batch insert documents
-- `batchDelete(indexName: IndexName, documentIds: (string | number)[]): Promise<DocumentDeleteResponse>` - Batch delete documents by ids
+- `batchDelete(indexName: IndexName, documentIds: (string | number)[]): Promise<DocumentDeleteResponse>` - Batch delete documents by ids, matched as `delete()` matches one
 - `deleteAll(indexName: IndexName): Promise<DocumentOperationResponse>` - Delete all documents from an index
 - `get<T>(indexName: IndexName, internalId: string): Promise<SearchHit<T>>` - Get a document by its internal Searchcraft ID (_id)
 
