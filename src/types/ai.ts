@@ -68,24 +68,38 @@ export interface SearchSummaryConfig {
 }
 
 /**
- * AI configuration attached to an index.
+ * AI configuration attached to an index or, from engine 0.12.0, a federation.
  */
 export interface AIConfig {
   /** Configuration for search summary generation */
   readonly search_summary?: SearchSummaryConfig;
   /** The LLM provider to use */
   readonly llm_provider: LLMProvider | (string & {});
-  /** AWS region for Bedrock provider */
-  readonly llm_region?: string;
-  /** Base URL for Ollama, llama.cpp server mode, or OpenAI-compatible APIs */
-  readonly llm_base_url?: string;
-  /** API key for OpenAI or compatible APIs that require one */
+  /** AWS region for Bedrock provider. The engine sends `null` when unset. */
+  readonly llm_region?: string | null;
+  /**
+   * Base URL for Ollama, llama.cpp server mode, or OpenAI-compatible APIs.
+   * The engine sends `null` when unset.
+   */
+  readonly llm_base_url?: string | null;
+  /**
+   * API key for OpenAI or compatible APIs that require one. Reads redact it
+   * unless the key used holds the permission to see it.
+   */
   readonly llm_api_key?: string;
+  /**
+   * The model used to detect the intent of a `semantic` query; setting it
+   * enables `semantic` clauses (engine 0.12.0 and later). Self-hosted only:
+   * Searchcraft Cloud configures semantic search itself. The engine sends
+   * `null` when unset.
+   */
+  readonly intent_detection_model?: string | null;
 }
 
 /**
- * AI capability/configuration status for an index.
- * Returned from GET /index/:index_name/capabilities (camelCased by the server).
+ * AI capability/configuration status for an index or federation.
+ * Returned from GET /index/:index_name/capabilities and
+ * GET /federation/:federation_name/capabilities (camelCased by the server).
  */
 export interface AICapabilities {
   /** Whether AI features are enabled for this index */
@@ -96,6 +110,16 @@ export interface AICapabilities {
   readonly llmProviderConfigured: boolean;
   /** Whether an LLM model is configured */
   readonly llmModelConfigured: boolean;
+  /**
+   * Whether `semantic` clauses can be used. Sent from engine 0.12.0; absent
+   * on older engines.
+   */
+  readonly semanticSearchConfigured?: boolean;
+  /**
+   * Whether an `intent_detection_model` is configured. Sent from engine
+   * 0.12.0; absent on older engines.
+   */
+  readonly intentDetectionModelConfigured?: boolean;
 }
 
 /**
@@ -106,7 +130,15 @@ export interface IndexCapabilities {
 }
 
 /**
- * A single SSE event emitted by POST /index/:index_name/search/summary.
+ * Response from GET /federation/:federation_name/capabilities (engine 0.12.0+).
+ * Same shape as {@link IndexCapabilities}; it reports the federation's own AI
+ * configuration, never its member indexes'.
+ */
+export type FederationCapabilities = IndexCapabilities;
+
+/**
+ * A single SSE event emitted by POST /index/:index_name/search/summary and
+ * POST /federation/:federation_name/search/summary.
  */
 export type SummaryStreamEvent =
   | { readonly type: 'metadata'; readonly data: SummaryMetadata }

@@ -32,7 +32,7 @@ A TypeScript client library for the <a href="https://searchcraft.io">Searchcraft
 - Works with JavaScript projects as well.
 - Functional, immutable API design.
 - Composable query builder.
-- Support for all Searchcraft query modes (fuzzy, exact, dynamic) and operations.
+- Support for all Searchcraft query modes (fuzzy, exact, dynamic, semantic) and operations.
 - Full index, federation, synonyms, and stopwords management.
 - Complete query language support.
 - Works in both Node.js and browser environments.
@@ -115,6 +115,36 @@ const client = createClient({
 
 > **Runtime notes:** Streaming endpoints (e.g. [`searchSummary`](#ai-powered-search-summaries)) require a runtime with WHATWG `ReadableStream` support — Node.js 18+, Deno, Bun, or any modern browser. When running on Node.js the client automatically sets a `User-Agent: searchcraft-client-js/<version>` header; in browsers the header is suppressed because `User-Agent` is forbidden by the fetch specification.
 
+#### Which key each call uses
+
+The client picks the key for every call; you never pass one per call. If the
+key a call needs is not configured, the call throws a `ConfigurationError`
+before anything is sent. The client never falls back to a different key.
+A client needs at least one key, and any one is enough: a client with only an
+`adminKey`, for index and key management, is valid.
+
+| Key | Permissions | Used for |
+| --- | --- | --- |
+| `readKey` | `READ` | Searching, index and federation reads (`get`, `list`, stats, capabilities), `documents.get`, `measure.trackEvent` / `trackBatch`, measure dashboards. Summaries and `semantic` queries need `READ \| AI`; dashboards need `READ \| ANALYTICS`. Federation calls need a read key created for that federation. |
+| `ingestKey` | `INGEST` | Document writes, transactions, synonyms and stopwords (reads included), `federations.create`, and `indices.replace` / `indices.update` when the change carries no AI settings. |
+| `adminKey` | `ADMIN`, or `SUPER_USER` to create indexes | `indices.create`, `indices.delete`, `indices.replace` / `indices.update` when the change carries `ai` or `ai_enabled`, `federations.update` / `delete`, and the `auth` calls. |
+
+`health.check()` and `measure.getStatus()` are public: they send the read key
+when one is configured, and no `Authorization` header otherwise.
+
+Creating an index needs a key that holds every permission (engine 0.12.0 and
+later), so a client that creates indexes is configured with a `SUPER_USER`
+admin key:
+
+```typescript
+// Create the key once with an existing super-user key:
+// await client.auth.createKey({ name: 'provisioning', permissions: permissionPresets.SUPER_USER, status: 'active' });
+const provisioning = createClient({
+  endpointUrl: 'https://your-instance.com',
+  adminKey: createApiKey('your-super-user-key'),
+});
+```
+
 ### Basic Search
 
 ```typescript
@@ -134,8 +164,9 @@ const response = await client.search.searchIndex(indexName, fuzzyQuery);
 
 ### Cancelling Requests
 
-The search methods (`searchIndex`, `searchFederation`, and `searchSummary`)
-accept an optional last argument, `{ signal }`, where `signal` is a standard
+The search methods (`searchIndex`, `searchFederation`, `searchSummary` and
+`searchFederationSummary`) accept an optional last argument, `{ signal }`,
+where `signal` is a standard
 [`AbortSignal`](https://developer.mozilla.org/docs/Web/API/AbortSignal).
 Aborting it cancels the in-flight request and rejects the call with a
 `RequestAbortedError`.
@@ -177,7 +208,7 @@ Notes:
   wins: a timeout still throws `NetworkError`, an abort throws `RequestAbortedError`.
 - Aborting cancels the request on the client; the server may still finish work
   it has already started.
-- For `searchSummary`, the signal also cancels the stream while you are
+- For `searchSummary` and `searchFederationSummary`, the signal also cancels the stream while you are
   iterating it, so you can stop an AI summary early. The pending `for await`
   then throws `RequestAbortedError`.
 - `AbortSignal.timeout(ms)` and `AbortSignal.any([...])` work as signals too.
@@ -311,9 +342,80 @@ Event shapes:
 | `done`     | `{ results_count: number }`                  |
 | `error`    | `{ message: string }`                        |
 
-Requires that the index has `ai_enabled: true`, that an `llm_provider` and
-`search_summary.model` are configured, and that the authentication key has
-the `LLM_RAG_SUMMARIES` permission.
+Requires that the index has `ai_enabled: true` and an `ai` block with an
+`llm_provider` and `search_summary.model`, and that the read key carries the
+`AI` add-on (`permissionPresets.READ | permissionPresets.AI`). A plain read key
+gets an `AuthenticationError`. A request with a `semantic` clause is rejected.
+
+The event sequence is: one `metadata`, then zero or more `delta`, then `done`,
+or `error` if generation failed. A search with no hits yields a single `delta`
+with the configured empty-state message. A malformed frame from the server
+becomes an `error` event without ending the stream, so read until the loop
+ends rather than stopping at the first `error`.
+
+#### Federation summaries
+
+`searchFederationSummary()` (engine 0.12.0 and later) streams a summary of a
+federated search, with the same events. The read key must be a key created
+for the federation that also carries the `AI` add-on, and the federation
+itself (not its member indexes) needs `ai_enabled` and an `ai.search_summary`
+block; see [Federation Management](#federation-management).
+
+```typescript
+const federationName = createFederationName('news');
+const request = fuzzy().term('election results').limit(5).buildRequest();
+
+for await (const event of client.search.searchFederationSummary(federationName, request)) {
+  if (event.type === 'delta') process.stdout.write(event.data.content);
+}
+```
+
+### Semantic Search
+
+A `semantic` clause (engine 0.12.0 and later) searches by the intent of a
+natural-language request: the engine asks an LLM for the intent and keywords,
+and returns how it read the request in `response.data.semantic`.
+
+```typescript
+import { semantic } from '@searchcraft/client';
+
+const request = semantic().term('movies about a man who loses his memory').limit(10).buildRequest();
+const response = await client.search.searchIndex(indexName, request);
+
+console.log(response.data.semantic?.detected_intent);
+console.log(response.data.semantic?.bm25_keywords);
+```
+
+A semantic clause can be combined with other clauses in an array, for example
+`[{ semantic: { ctx: '…' } }, { occur: 'must', exact: { ctx: 'category:/movies' } }]`.
+
+Requirements, which the engine checks:
+
+- The read key carries the `AI` add-on (`READ | AI`); a plain read key gets an
+  `AuthenticationError`.
+- The index (or, for `searchFederation`, the federation itself) has
+  `ai_enabled: true` and an `ai` block with an `intent_detection_model`.
+  `indices.getCapabilities()` reports `semanticSearchConfigured`.
+- At most one `semantic` clause per request, never `mustnot`, and summaries
+  reject it.
+
+On a semantic search `count` is the number of distinct documents in the fused
+candidate set, and `time_taken` excludes intent detection.
+
+### Facet Options
+
+Two search options (engine 0.12.0 and later) control facet counting:
+
+```typescript
+// Skip facet counting; the response has no `facets`.
+await client.search.searchIndex(indexName, { query: { fuzzy: { ctx: 'dragon' } }, facets: false });
+
+// Top-level facet counts only, without `children`.
+await client.search.searchIndex(indexName, { query: { fuzzy: { ctx: 'dragon' } }, facet_depth: 1 });
+```
+
+`facet_depth` accepts only `1`; the engine rejects other values, and the
+client sends whatever you pass.
 
 ### Advanced: Raw Query Objects
 
@@ -349,7 +451,9 @@ await client.documents.insert(indexName, {
   price: 99.99,
 });
 
-// Delete a document by its id
+// Delete a document by its id (your own `id` field, not the internal document_id).
+// On a `text` id field this matches by words: '123' also deletes 'SKU-123'.
+// To delete one particular document, use deleteByInternalId().
 await client.documents.delete(indexName, '123');
 
 // Batch insert documents
@@ -358,7 +462,7 @@ await client.documents.batchInsert(indexName, [
   { id: '2', title: 'Product 2' },
 ]);
 
-// Batch delete documents by their ids
+// Batch delete documents by their ids (a repeated id is sent once; more than 1,000 ids are sent in several requests)
 await client.documents.batchDelete(indexName, ['1', '2']);
 
 // Delete all documents from an index
@@ -378,7 +482,7 @@ const { index_names } = await client.indices.list();
 // Get index configuration
 const config = await client.indices.get(indexName);
 
-// Create a new index
+// Create a new index (uses the admin key, which must be a SUPER_USER key)
 await client.indices.create(indexName, {
   search_fields: ['title', 'body'],
   fields: {
@@ -396,25 +500,41 @@ await client.indices.create(indexName, {
   },
 });
 
-// Update index configuration (partial)
+// Update index configuration (partial, ingest key; keeps the documents)
 await client.indices.update(indexName, {
   weight_multipliers: { title: 2.0, body: 0.7 },
 });
 
+// Replace the whole schema (ingest key). This deletes every document in the
+// index, which must then be ingested again; use update() to keep them.
+await client.indices.replace(indexName, {
+  search_fields: ['title'],
+  fields: { title: { type: 'text', indexed: true, stored: true } },
+});
+
 // Inspect AI capability flags for an index
 const { ai } = await client.indices.getCapabilities(indexName);
-console.log(ai.enabled, ai.searchSummaryConfigured);
+console.log(ai.enabled, ai.searchSummaryConfigured, ai.semanticSearchConfigured);
 
-// Delete an index
+// Delete an index (admin key)
 await client.indices.delete(indexName);
 ```
 
 #### Enabling AI on an Index
 
 Indices created or updated against Searchcraft engine 0.10.0 or newer can
-carry an `ai` configuration block plus a top-level `ai_enabled` flag. Toggling
-`ai_enabled` requires an admin-level key; editing other `ai` fields only
-requires the ingest key.
+carry an `ai` configuration block plus a top-level `ai_enabled` flag. Only a
+key with index permissions may change them, so `indices.replace()` and
+`indices.update()` use the **admin key** whenever the config or patch has an
+`ai` or `ai_enabled` member (any value, `false` included), and the ingest key
+otherwise. If the admin key is not configured, such a call throws a
+`ConfigurationError` instead of sending the ingest key.
+
+A replace without `ai` or `ai_enabled` keeps the stored AI settings. A replace
+that carries them replaces the stored `ai` block with the one sent, and removes
+it when only `ai_enabled` is sent, so send the complete `ai` block to keep it.
+A patch that omits them keeps the stored values; a patch with `ai` replaces the
+whole block.
 
 ```typescript
 await client.indices.create(indexName, {
@@ -436,11 +556,16 @@ await client.indices.create(indexName, {
 });
 
 // Partial updates send a flat body (no `{ index: ... }` wrapper).
+// Carries ai_enabled, so this uses the admin key.
 await client.indices.update(indexName, { ai_enabled: false });
 ```
 
 Supported `llm_provider` values: `anthropic`, `bedrock`, `google`, `llamacpp`,
 `mistral`, `ollama`, `openai`, `xai`.
+
+Setting `ai.intent_detection_model` (engine 0.12.0 and later) enables
+[semantic search](#semantic-search). It and `llm_provider` are for self-hosted
+engines; Searchcraft Cloud configures AI features itself.
 
 ### Federation Management
 
@@ -455,11 +580,41 @@ const federations = await client.federations.list();
 // Get a specific federation
 const federation = await client.federations.get(federationName);
 
-// Delete a federation
+// Create a federation (ingest key); resolves to the stored federation.
+// Engine 0.12.0 and later: a federation has its own AI configuration, used by
+// federation summaries and semantic search.
+const created = await client.federations.create({
+  name: 'my-federation',
+  friendly_name: 'My Federation',
+  index_configurations: [{ name: 'products', weight_multiplier: 1.0 }],
+  ai_enabled: true,
+  ai: { llm_provider: 'anthropic', search_summary: { model: 'claude-sonnet-4-6' } },
+});
+
+// AI capability flags for the federation's own configuration
+const { ai } = await client.federations.getCapabilities(federationName);
+
+// Update (admin key). ai_enabled and ai keep their stored values when omitted.
+await client.federations.update(federationName, {
+  name: 'my-federation',
+  friendly_name: 'My Federation',
+  index_configurations: [{ name: 'products', weight_multiplier: 2.0 }],
+});
+
+// Delete a federation (admin key)
 await client.federations.delete(federationName);
 ```
 
+Every route under `/federation/:name` also checks the key's scope: reads
+(`get`, `getStats`, `listIndices`, `getCapabilities`, `searchFederation`,
+`searchFederationSummary`) need a read key created for that federation
+(`federation_name` when creating the key), and a federation that does not
+exist answers with an `AuthenticationError` when auth is on. `list()` returns
+only the federations the read key can read this way.
+
 ### Synonyms
+
+Every synonym call, reads included, uses the ingest key.
 
 ```typescript
 // Get all synonyms for an index
@@ -479,6 +634,8 @@ await client.synonyms.deleteAll(indexName);
 ```
 
 ### Stopwords
+
+Every stopword call, reads included, uses the ingest key.
 
 ```typescript
 // Get all stopwords for an index
@@ -529,11 +686,16 @@ await client.auth.deleteKey(created.token);
 const analyticsReader = permissions.SEARCH | permissions.READ_ANALYTICS;
 hasPermissions(analyticsReader, permissions.READ_ANALYTICS);  // true
 
-// Ask the server whether the configured admin key carries a permission
+// Ask the server whether the configured admin key carries a permission.
+// Resolves false when the key lacks it (403); throws AuthenticationError when
+// the key itself is invalid (401).
 await client.auth.checkKeyPermissions(permissions.READ_ANALYTICS);
 ```
 
 ### Health Check
+
+The health check is public: it sends the read key when one is configured and
+no `Authorization` header otherwise.
 
 ```typescript
 // check() throws on error, so if it returns the service is healthy
@@ -553,15 +715,16 @@ console.log('Message:', health.data);    // "Searchcraft is healthy."
 - `searchIndex<T>(indexName: IndexName, request: SearchRequest, options?: RequestOptions): Promise<SearchResponse<T>>`
 - `searchFederation<T>(federationName: FederationName, request: SearchRequest, options?: RequestOptions): Promise<SearchResponse<T>>`
 - `searchSummary(indexName: IndexName, request: SearchRequest, options?: RequestOptions): AsyncIterable<SummaryStreamEvent>` — Streams an AI-generated summary as tagged `metadata` / `delta` / `done` / `error` events (engine 0.10.0+)
+- `searchFederationSummary(federationName: FederationName, request: SearchRequest, options?: RequestOptions): AsyncIterable<SummaryStreamEvent>` — Streams an AI-generated summary of a federated search (engine 0.12.0+)
 
 `RequestOptions` is `{ signal?: AbortSignal }`. See [Cancelling Requests](#cancelling-requests).
 
 ### Document API
 
 - `insert(indexName: IndexName, document: DocumentWithId): Promise<DocumentOperationResponse>` - Insert a document
-- `delete(indexName: IndexName, documentId: string | number): Promise<DocumentDeleteResponse>` - Delete a document by id
+- `delete(indexName: IndexName, documentId: string | number): Promise<DocumentDeleteResponse>` - Delete documents by id; on a `text` id field the match is by words, not the whole id
 - `batchInsert(indexName: IndexName, documents: DocumentWithId[]): Promise<DocumentOperationResponse>` - Batch insert documents
-- `batchDelete(indexName: IndexName, documentIds: (string | number)[]): Promise<DocumentDeleteResponse>` - Batch delete documents by ids
+- `batchDelete(indexName: IndexName, documentIds: (string | number)[]): Promise<DocumentDeleteResponse>` - Batch delete documents by ids, matched as `delete()` matches one
 - `deleteAll(indexName: IndexName): Promise<DocumentOperationResponse>` - Delete all documents from an index
 - `get<T>(indexName: IndexName, internalId: string): Promise<SearchHit<T>>` - Get a document by its internal Searchcraft ID (_id)
 
@@ -569,20 +732,29 @@ console.log('Message:', health.data);    // "Searchcraft is healthy."
 
 - `list(): Promise<IndexListResponse>` - List all index names
 - `get(indexName: IndexName): Promise<IndexConfig>` - Get the configuration for a specific index
-- `create(indexName: IndexName, indexConfig: IndexConfig): Promise<IndexOperationResponse>` - Create a new index
-- `update(indexName: IndexName, indexConfig: Partial<IndexConfig>): Promise<IndexOperationResponse>` - Update an existing index (partial)
-- `delete(indexName: IndexName): Promise<IndexOperationResponse>` - Delete an index
+- `create(indexName: IndexName, indexConfig: IndexConfig, options?: { overrideIfExists?: boolean }): Promise<IndexOperationResponse>` - Create a new index (admin key, `SUPER_USER`)
+- `replace(indexName: IndexName, indexConfig: IndexConfig): Promise<IndexOperationResponse>` - Replace the whole schema of an existing index, deleting its documents (ingest key, or admin key when the config carries `ai` / `ai_enabled`)
+- `update(indexName: IndexName, indexConfig: Partial<IndexConfig>): Promise<IndexOperationResponse>` - Update an existing index (partial; ingest key, or admin key when the patch carries `ai` / `ai_enabled`)
+- `delete(indexName: IndexName): Promise<IndexOperationResponse>` - Delete an index (admin key)
 - `getStats(): Promise<AllIndexStatsResponse>` - Get document counts for every index on the cluster
 - `getIndexStats(indexName: IndexName): Promise<IndexStats>` - Get the document count for a single index
 - `getCapabilities(indexName: IndexName): Promise<IndexCapabilities>` - Inspect AI capability flags for an index (engine 0.10.0+)
 
 ### Federation API
 
-- `list(): Promise<Federation[]>` - List all federations
+- `list(): Promise<Federation[]>` - List the federations the read key can read
 - `get(federationName: FederationName): Promise<Federation>` - Get a specific federation
-- `delete(federationName: FederationName): Promise<FederationOperationResponse>` - Delete a federation
+- `getStats(federationName: FederationName): Promise<FederationStats>` - Get document counts for a federation
+- `getCapabilities(federationName: FederationName): Promise<FederationCapabilities>` - Inspect AI capability flags for a federation (engine 0.12.0+)
+- `listIndices(federationName: FederationName): Promise<string[]>` - List the federation's index names
+- `listByOrganization(organizationId: string): Promise<Federation[]>` - List an organization's federations (ingest key; engines with auth disabled only)
+- `create(request: FederationRequest): Promise<Federation>` - Create or update a federation (ingest key); resolves to the stored federation
+- `update(federationName: FederationName, request: FederationRequest): Promise<Federation>` - Update a federation (admin key); resolves to the stored federation
+- `delete(federationName: FederationName): Promise<FederationOperationResponse>` - Delete a federation (admin key)
 
 ### Synonyms API
+
+All synonym calls use the ingest key.
 
 - `get(indexName: IndexName): Promise<SynonymsMap>` - Get all synonyms for an index
 - `add(indexName: IndexName, synonyms: string[]): Promise<SynonymOperationResponse>` - Add synonyms in `"synonym:original-term"` format
@@ -591,7 +763,10 @@ console.log('Message:', health.data);    // "Searchcraft is healthy."
 
 ### Stopwords API
 
+All stopword calls use the ingest key.
+
 - `get(indexName: IndexName): Promise<string[]>` - Get all stopwords for an index
+- `getDefaults(indexName: IndexName): Promise<string[]>` - Get the engine's default stopwords for the index language
 - `add(indexName: IndexName, stopwords: string[]): Promise<StopwordOperationResponse>` - Add custom stopwords
 - `delete(indexName: IndexName, stopwords: string[]): Promise<StopwordOperationResponse>` - Delete specific stopwords
 - `deleteAll(indexName: IndexName): Promise<StopwordOperationResponse>` - Delete all stopwords from an index
@@ -610,16 +785,19 @@ Requires `adminKey` in the client config.
 - `listOrganizationKeys(organizationId: number): Promise<AuthKeyListResponse>` - List keys for an organization
 - `listFederationKeys(federationName: FederationName): Promise<AuthKeyListResponse>` - List keys associated with a federation
 - `listIndexKeys(indexName: IndexName): Promise<AuthKeyListResponse>` - List keys that can access an index (engine 0.10.0+)
+- `checkKeyPermissions(permissionFlags: number): Promise<boolean>` - Whether the admin key holds every given bit: false on a 403, `AuthenticationError` on a 401
 
 ### Health API
 
-- `check(): Promise<HealthCheckResponse>`
+- `check(): Promise<HealthCheckData>` - Public; sends the read key when configured
 
 ### Query Builder
 
 - `fuzzy(): QueryBuilder` - Create a fuzzy query builder
 - `exact(): QueryBuilder` - Create an exact query builder
 - `dynamic(): QueryBuilder` - Create a dynamic query builder
+- `semantic(): QueryBuilder` - Create a semantic query builder; only `term()` is meaningful (engine 0.12.0+)
+- `escapeSpecialChars(value: string): string` - Escape the query language's reserved characters in a value from user input; builder steps insert values as given
 
 #### QueryBuilder Methods
 
@@ -693,7 +871,7 @@ try {
   const response = await client.search.searchIndex(indexName, request);
 } catch (error) {
   if (error instanceof AuthenticationError) {
-    console.error('Authentication failed');
+    console.error('Authentication failed', error.statusCode); // 401 or 403
   } else if (error instanceof ValidationError) {
     console.error('Validation error:', error.field);
   } else if (error instanceof RequestAbortedError) {

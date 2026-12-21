@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeasureApi } from '../../src/api/measure';
 import type { HttpClient } from '../../src/core/http';
 import type { MeasureRequest } from '../../src/types/index';
-import { createApiKey } from '../../src/types/index';
+import { ConfigurationError, createApiKey, NetworkError } from '../../src/types/index';
 
 describe('MeasureApi', () => {
   const mockConfig = {
@@ -16,6 +16,10 @@ describe('MeasureApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   const sampleEvent: MeasureRequest = {
     event_name: 'search',
@@ -62,6 +66,36 @@ describe('MeasureApi', () => {
       const result = await api.getStatus();
 
       expect(result).toEqual({ enabled: false });
+    });
+
+    // fixtures/config/key-selection.json → KEY-010-measure-status-without-read-key
+    it('is public: with no read key it is sent without a key rather than failing', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: { enabled: false } },
+        headers: {},
+      });
+
+      const api = new MeasureApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+      const result = await api.getStatus();
+
+      expect(result).toEqual({ enabled: false });
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/measure/status' }),
+        undefined
+      );
+    });
+    it('propagates a network failure when sent without a key', async () => {
+      const failure = new NetworkError('Network request failed');
+      vi.mocked(mockHttpClient.request).mockRejectedValueOnce(failure);
+
+      const api = new MeasureApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.getStatus()).rejects.toBe(failure);
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/measure/status' }),
+        undefined
+      );
     });
   });
 
@@ -119,21 +153,38 @@ describe('MeasureApi', () => {
           path: 'http://localhost:8000/measure/event',
           body: sampleEvent,
         }),
-        'test-ingest-key'
+        'test-read-key'
       );
     });
 
-    it('should use the ingest key for trackEvent', async () => {
+    // fixtures/config/key-selection.json → KEY-010-track-event-uses-read-slot
+    it('should use the read key for trackEvent, so a read-only client can track', async () => {
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
-        data: { status: 200, data: 'ok' },
+        data: { status: 200, data: '' },
         headers: {},
       });
 
-      const api = new MeasureApi(mockConfig, mockHttpClient);
-      await api.trackEvent(sampleEvent);
+      const api = new MeasureApi(
+        { endpointUrl: 'http://localhost:8000', readKey: createApiKey('test-read-key') },
+        mockHttpClient
+      );
+      const result = await api.trackEvent(sampleEvent);
 
-      expect(mockHttpClient.request).toHaveBeenCalledWith(expect.anything(), 'test-ingest-key');
+      expect(result).toBe('');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'POST', path: 'http://localhost:8000/measure/event' }),
+        'test-read-key'
+      );
+    });
+
+    it('fails before sending when no read key is configured (no fallback to ingest)', async () => {
+      const api = new MeasureApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.trackEvent(sampleEvent)).rejects.toThrow(
+        new ConfigurationError('readKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 
@@ -156,11 +207,11 @@ describe('MeasureApi', () => {
           path: 'http://localhost:8000/measure/batch',
           body: { items: events },
         }),
-        'test-ingest-key'
+        'test-read-key'
       );
     });
 
-    it('should use the ingest key for trackBatch', async () => {
+    it('should use the read key for trackBatch', async () => {
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
         data: { status: 200, data: 'ok' },
@@ -170,7 +221,14 @@ describe('MeasureApi', () => {
       const api = new MeasureApi(mockConfig, mockHttpClient);
       await api.trackBatch([sampleEvent]);
 
-      expect(mockHttpClient.request).toHaveBeenCalledWith(expect.anything(), 'test-ingest-key');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(expect.anything(), 'test-read-key');
+    });
+
+    it('fails before sending when no read key is configured (no fallback to ingest)', async () => {
+      const api = new MeasureApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.trackBatch([sampleEvent])).rejects.toThrow(ConfigurationError);
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
 
     it('should track the api_summary_requested event added in engine 0.10.0', async () => {
@@ -204,7 +262,7 @@ describe('MeasureApi', () => {
           path: 'http://localhost:8000/measure/batch',
           body: { items: [summaryEvent] },
         }),
-        'test-ingest-key'
+        'test-read-key'
       );
     });
   });

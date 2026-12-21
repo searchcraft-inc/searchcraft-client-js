@@ -6,6 +6,7 @@
 export type {
   AICapabilities,
   AIConfig,
+  FederationCapabilities,
   IndexCapabilities,
   KeywordRule,
   LLMProvider,
@@ -132,5 +133,8 @@ export type {
   SearchRequest,
   SearchResponse,
   SearchResponseData,
+  SemanticClause,
+  SemanticQuery,
+  SemanticSearchInfo,
   TermQuery,
 } from './search.js';

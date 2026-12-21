@@ -62,6 +62,23 @@ export class QueryBuilder {
   }
 
   /**
+   * Creates a new query builder with semantic mode (engine 0.12.0 and later).
+   *
+   * A `semantic` clause carries natural language rather than query syntax, so
+   * only {@link term} is meaningful in this mode; the builder does not stop
+   * other steps. The read key must carry the `AI` add-on, and the index (or
+   * federation) must have an `intent_detection_model` configured.
+   * @example
+   * semantic().term('movies about a man who loses his memory').buildRequest();
+   */
+  static semantic(): QueryBuilder {
+    return new QueryBuilder({
+      mode: 'semantic',
+      parts: [],
+    });
+  }
+
+  /**
    * Sets the occur mode (returns new instance)
    */
   occur(occur: OccurMode): QueryBuilder {
@@ -72,7 +89,9 @@ export class QueryBuilder {
   }
 
   /**
-   * Adds a search term (returns new instance)
+   * Adds a search term (returns new instance).
+   * The text is inserted as given; pass values from user input through
+   * the exported `escapeSpecialChars` helper to treat them literally.
    */
   term(term: string): QueryBuilder {
     return new QueryBuilder({
@@ -82,7 +101,9 @@ export class QueryBuilder {
   }
 
   /**
-   * Adds a field:value query (returns new instance)
+   * Adds a field:value query (returns new instance).
+   * The value is inserted as given; pass values from user input through
+   * the exported `escapeSpecialChars` helper to treat them literally.
    */
   field(field: string, value: string | number | boolean): QueryBuilder {
     const formattedValue = typeof value === 'string' ? value : String(value);
@@ -93,7 +114,9 @@ export class QueryBuilder {
   }
 
   /**
-   * Adds a field IN query (returns new instance)
+   * Adds a field IN query (returns new instance).
+   * Values are inserted as given; pass values from user input through
+   * the exported `escapeSpecialChars` helper to treat them literally.
    */
   fieldIn(field: string, values: ReadonlyArray<string | number>): QueryBuilder {
     const formattedValues = values.map((v) => (typeof v === 'string' ? v : String(v))).join(' ');
@@ -233,6 +256,9 @@ export class QueryBuilder {
     if (this.state.mode === 'exact') {
       return { exact: { ctx } };
     }
+    if (this.state.mode === 'semantic') {
+      return { semantic: { ctx } };
+    }
     return { dynamic: { ctx } };
   }
 
@@ -272,6 +298,11 @@ export const exact = (): QueryBuilder => QueryBuilder.exact();
 export const dynamic = (): QueryBuilder => QueryBuilder.dynamic();
 
 /**
+ * Creates a semantic query builder (engine 0.12.0 and later). See {@link QueryBuilder.semantic}.
+ */
+export const semantic = (): QueryBuilder => QueryBuilder.semantic();
+
+/**
  * Creates a simple fuzzy search query
  */
 export const createFuzzyQuery = (term: string): SearchQuery => ({
@@ -290,4 +321,12 @@ export const createExactQuery = (term: string): SearchQuery => ({
  */
 export const createDynamicQuery = (term: string): SearchQuery => ({
   dynamic: { ctx: term },
+});
+
+/**
+ * Creates a simple semantic search query from natural-language text
+ * (engine 0.12.0 and later). See {@link QueryBuilder.semantic}.
+ */
+export const createSemanticQuery = (text: string): SearchQuery => ({
+  semantic: { ctx: text },
 });

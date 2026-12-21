@@ -3,10 +3,11 @@
  *
  * These endpoints are used for capturing usage metrics in Searchcraft Cloud.
  * When using an SDK or CMS integration you typically do not need to call these directly.
- * Requires an authentication key with ingestion permissions.
+ * Tracking events and reading dashboards use the read key (dashboards need it
+ * to carry the `ANALYTICS` add-on); the status route is public.
  */
 
-import { getApiKey } from '../core/config.js';
+import { getApiKey, getPublicApiKey } from '../core/config.js';
 import type { HttpClient } from '../core/http.js';
 import { unwrapData } from '../core/http.js';
 import type {
@@ -54,17 +55,17 @@ export class MeasureApi {
 
   /**
    * Reports whether analytics are configured on the server.
-   * Uses GET /measure/status. This endpoint is unauthenticated and works with
-   * or without an API key, like `GET /healthcheck`. When `enabled` is `false`,
-   * all other `/measure/*` endpoints are no-ops; call this first to decide
-   * whether the other measure endpoints will do anything.
+   * Uses GET /measure/status. This endpoint is public, like `GET /healthcheck`:
+   * the read key is sent when one is configured, and no `Authorization` header
+   * otherwise. When `enabled` is `false`, all other `/measure/*` endpoints
+   * accept requests and do nothing; call this first to decide whether the
+   * other measure endpoints will do anything.
    * @returns A promise resolving to the measure status (`{ enabled: boolean }`).
-   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async getStatus(): Promise<MeasureStatus> {
-    const apiKey = getApiKey(this.config, 'read');
+    const apiKey = getPublicApiKey(this.config);
     const path = `${this.config.endpointUrl}/measure/status`;
 
     const response = await this.httpClient.request<ApiResponse<MeasureStatus>>(
@@ -98,16 +99,17 @@ export class MeasureApi {
 
   /**
    * Tracks a single measure event.
-   * Uses POST /measure/event
+   * Uses POST /measure/event with the read key (the route needs only `SEARCH`),
+   * so browser code holding a read key can record events.
    * @param event - The measure event data to track.
    * @returns A promise resolving to the operation result.
-   * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
-   * @throws {AuthenticationError} When the API key is invalid or lacks write permissions.
+   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
+   * @throws {AuthenticationError} When the API key is invalid or may not record the event.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async trackEvent(event: MeasureRequest): Promise<MeasureOperationResponse> {
-    const apiKey = getApiKey(this.config, 'write');
+    const apiKey = getApiKey(this.config, 'read');
     const path = `${this.config.endpointUrl}/measure/event`;
 
     const response = await this.httpClient.request<ApiResponse<MeasureOperationResponse>>(
@@ -120,16 +122,18 @@ export class MeasureApi {
 
   /**
    * Tracks a batch of measure events.
-   * Uses POST /measure/batch
+   * Uses POST /measure/batch with the read key (the route needs only `SEARCH`).
+   * Authorisation is all-or-nothing: one event the key may not record rejects
+   * the whole batch.
    * @param events - An array of measure event data to track.
    * @returns A promise resolving to the operation result.
-   * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
-   * @throws {AuthenticationError} When the API key is invalid or lacks write permissions.
+   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
+   * @throws {AuthenticationError} When the API key is invalid or may not record an event.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async trackBatch(events: MeasureRequest[]): Promise<MeasureOperationResponse> {
-    const apiKey = getApiKey(this.config, 'write');
+    const apiKey = getApiKey(this.config, 'read');
     const path = `${this.config.endpointUrl}/measure/batch`;
 
     const response = await this.httpClient.request<ApiResponse<MeasureOperationResponse>>(

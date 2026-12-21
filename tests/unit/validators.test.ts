@@ -98,6 +98,56 @@ describe('validators', () => {
     it('should handle strings without special characters', () => {
       expect(escapeSpecialChars('test')).toBe('test');
     });
+
+    // fixtures/query-builder/build.json → QRY-020-escape, QRY-020-escape-plain
+    it('escapes every reserved character, including space', () => {
+      expect(escapeSpecialChars('C++ (2nd ed.): "Tips" ~ * !')).toBe(
+        'C\\+\\+\\ \\(2nd\\ ed.\\)\\:\\ \\"Tips\\"\\ \\~\\ \\*\\ \\!'
+      );
+      expect(escapeSpecialChars('dark-fantasy_2024')).toBe('dark-fantasy_2024');
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-comparison-and-quote
+    it('escapes the comparison signs and the single quote', () => {
+      expect(escapeSpecialChars(">10 <=5 O'Brien")).toBe("\\>10\\ \\<=5\\ O\\'Brien");
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-whitespace-and-leading-minus
+    it('escapes every Unicode whitespace character and a leading minus', () => {
+      expect(escapeSpecialChars('-a\tb\nc\u00a0d\u2003e\u0085f\u000bg-h')).toBe(
+        '\\-a\\\tb\\\nc\\\u00a0d\\\u2003e\\\u0085f\\\u000bg-h'
+      );
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-reserved-word,
+    // QRY-020-escape-reserved-word-lowercase
+    it('escapes the first character of an operator word in capitals only', () => {
+      for (const word of ['AND', 'OR', 'NOT', 'IN']) {
+        expect(escapeSpecialChars(word)).toBe(`\\${word}`);
+      }
+      for (const value of ['or', 'Or', 'in', 'IN-7', 'ORE', 'NOTE']) {
+        expect(escapeSpecialChars(value)).toBe(value);
+      }
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-regex-shape, QRY-020-escape-facet-path
+    it('escapes the first / of a value that starts and ends with / only', () => {
+      expect(escapeSpecialChars('/sku/')).toBe('\\/sku/');
+      expect(escapeSpecialChars('/a b/')).toBe('\\/a\\ b/');
+      for (const value of ['/fiction/sci', '/a', '//', '/', 'a/b/']) {
+        expect(escapeSpecialChars(value)).toBe(value);
+      }
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-not-whitespace
+    it('leaves U+FEFF and U+001C to U+001F alone', () => {
+      expect(escapeSpecialChars('k\ufeffl\u001cm\u001fn')).toBe('k\ufeffl\u001cm\u001fn');
+    });
+
+    it('is exported from the package root', async () => {
+      const root = await import('../../src/index');
+      expect(root.escapeSpecialChars).toBe(escapeSpecialChars);
+    });
   });
 
   describe('validateDateValue', () => {

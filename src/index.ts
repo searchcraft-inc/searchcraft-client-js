@@ -43,6 +43,7 @@ export type {
   Facet,
   FacetPath,
   Federation,
+  FederationCapabilities,
   // Federation types
   FederationIndexConfig,
   FederationName,
@@ -91,6 +92,9 @@ export type {
   SearchResponse,
   SearchResponseData,
   SearchSummaryConfig,
+  SemanticClause,
+  SemanticQuery,
+  SemanticSearchInfo,
   SortDirection,
   StopwordOperationResponse,
   SummaryDelta,
@@ -127,8 +131,12 @@ export {
   createDynamicQuery,
   createExactQuery,
   createFuzzyQuery,
+  createSemanticQuery,
   dynamic,
   exact,
   fuzzy,
   QueryBuilder,
+  semantic,
 } from './utils/query-builder.js';
+// Export the query-language escape helper
+export { escapeSpecialChars } from './utils/validators.js';

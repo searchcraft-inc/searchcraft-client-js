@@ -165,6 +165,25 @@ describe('HttpClient', () => {
     });
   });
 
+  describe('authorization header', () => {
+    it('sends no Authorization header when no key is given (public routes)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ status: 200, data: 'Searchcraft is healthy.' }),
+      });
+
+      await createHttpClient().request({
+        method: 'GET',
+        path: 'http://localhost:8000/healthcheck',
+      });
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(Object.keys(headers).map((name) => name.toLowerCase())).not.toContain('authorization');
+    });
+  });
+
   describe('error handling', () => {
     it('should throw AuthenticationError on 401', async () => {
       mockFetch.mockResolvedValueOnce({
@@ -206,6 +225,22 @@ describe('HttpClient', () => {
           createApiKey('test-key')
         )
       ).rejects.toThrow(AuthenticationError);
+    });
+
+    it.each([401, 403])('keeps the status (%i) on the AuthenticationError', async (status) => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status,
+        headers: new Headers(),
+        json: async () => ({ status, data: 'denied' }),
+      });
+
+      const error = await createHttpClient()
+        .request({ method: 'GET', path: 'http://localhost:8000/test' }, createApiKey('k'))
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AuthenticationError);
+      expect(error).toMatchObject({ statusCode: status, message: 'denied' });
     });
 
     it('should throw NotFoundError on 404', async () => {
@@ -391,6 +426,46 @@ describe('HttpClient', () => {
           body: JSON.stringify({ q: 1 }),
         })
       );
+    });
+
+    it('sends only Accept: text/event-stream, replacing any Accept from custom headers', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/event-stream' }),
+        body: makeBodyStream(''),
+      });
+
+      await createHttpClient().stream(
+        {
+          method: 'POST',
+          path: 'http://localhost:8000/stream',
+          headers: { accept: 'application/json', ACCEPT: 'application/json', 'X-Custom': 'v' },
+        },
+        createApiKey('test-key')
+      );
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      const acceptHeaders = Object.entries(headers).filter(
+        ([name]) => name.toLowerCase() === 'accept'
+      );
+      expect(acceptHeaders).toEqual([['Accept', 'text/event-stream']]);
+      expect(new Headers(headers).get('accept')).toBe('text/event-stream');
+      expect(headers['X-Custom']).toBe('v');
+    });
+
+    it('sends no Authorization header when no key is given', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/event-stream' }),
+        body: makeBodyStream(''),
+      });
+
+      await createHttpClient().stream({ method: 'POST', path: 'http://localhost:8000/stream' });
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(Object.keys(headers).map((name) => name.toLowerCase())).not.toContain('authorization');
     });
 
     it('throws AuthenticationError on 401 and does not return a body', async () => {

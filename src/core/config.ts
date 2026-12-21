@@ -9,7 +9,7 @@ import { ConfigurationError } from '../types/index.js';
  * Validates the configuration object.
  * @param config - The configuration object to validate.
  * @throws {ConfigurationError} When `endpointUrl` is missing or not a valid URL.
- * @throws {ConfigurationError} When neither `readKey` nor `ingestKey` is provided.
+ * @throws {ConfigurationError} When none of `readKey`, `ingestKey` and `adminKey` is provided.
  * @throws {ConfigurationError} When `timeout` is provided but is not a positive number.
  */
 export const validateConfig = (config: SearchcraftConfig): void => {
@@ -24,9 +24,10 @@ export const validateConfig = (config: SearchcraftConfig): void => {
     throw new ConfigurationError('endpointUrl must be a valid URL');
   }
 
-  // At least one key should be provided
-  if (!config.readKey && !config.ingestKey) {
-    throw new ConfigurationError('At least one of readKey or ingestKey must be provided');
+  // Any one slot is enough: a client with only an admin key, for index and
+  // key management, is valid. Each call still checks for the key it needs.
+  if (!config.readKey && !config.ingestKey && !config.adminKey) {
+    throw new ConfigurationError('At least one of readKey, ingestKey or adminKey must be provided');
   }
 
   // Validate timeout if provided
@@ -87,3 +88,13 @@ export const getApiKey = (
 
   return key;
 };
+
+/**
+ * Gets the key to send to a public route (`GET /healthcheck`, `GET /measure/status`).
+ * These routes need no key: the read key is sent when one is configured, and no
+ * `Authorization` header otherwise. It never raises a missing-key error.
+ * @param config - The client configuration containing the API keys.
+ * @returns The read key, or `undefined` when none is configured.
+ */
+export const getPublicApiKey = (config: Readonly<SearchcraftConfig>): ApiKey | undefined =>
+  config.readKey || undefined;
