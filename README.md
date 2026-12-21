@@ -578,9 +578,9 @@ const federations = await client.federations.list();
 // Get a specific federation
 const federation = await client.federations.get(federationName);
 
-// Create a federation (ingest key); resolves to the stored federation, with
-// ai.llm_api_key redacted. Engine 0.12.0 and later: a federation has its own
-// AI configuration, used by federation summaries and semantic search.
+// Create a federation (ingest key); resolves to the stored federation.
+// Engine 0.12.0 and later: a federation has its own AI configuration, used by
+// federation summaries and semantic search.
 const created = await client.federations.create({
   name: 'my-federation',
   friendly_name: 'My Federation',
@@ -746,8 +746,8 @@ console.log('Message:', health.data);    // "Searchcraft is healthy."
 - `getCapabilities(federationName: FederationName): Promise<FederationCapabilities>` - Inspect AI capability flags for a federation (engine 0.12.0+)
 - `listIndices(federationName: FederationName): Promise<string[]>` - List the federation's index names
 - `listByOrganization(organizationId: string): Promise<Federation[]>` - List an organization's federations (ingest key; engines with auth disabled only)
-- `create(request: FederationRequest): Promise<FederationOperationResponse>` - Create or update a federation (ingest key)
-- `update(federationName: FederationName, request: FederationRequest): Promise<FederationOperationResponse>` - Update a federation (admin key)
+- `create(request: FederationRequest): Promise<Federation>` - Create or update a federation (ingest key); resolves to the stored federation
+- `update(federationName: FederationName, request: FederationRequest): Promise<Federation>` - Update a federation (admin key); resolves to the stored federation
 - `delete(federationName: FederationName): Promise<FederationOperationResponse>` - Delete a federation (admin key)
 
 ### Synonyms API

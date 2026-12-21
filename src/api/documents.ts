@@ -91,8 +91,6 @@ export class DocumentApi {
    *
    * One request removes at most 10,000 documents. When the result reports a
    * `num_removed` of 10,000, more copies may remain: commit, then delete again.
-   * An id that starts and ends with `/`, or is exactly `AND`, `OR`, `NOT` or
-   * `IN`, cannot be matched this way: the engine answers 400.
    * @param indexName - The name of the index to delete the document from.
    * @param documentId - The source `id` value of the document to delete.
    * @returns A promise resolving to the delete operation result.
@@ -197,8 +195,9 @@ export class DocumentApi {
    * have already been deleted; the error does not say which ids were sent.
    * Each request matches the index as it is when the request arrives, so a
    * document inserted under one of the ids while earlier requests run is
-   * deleted too. An id that starts and ends with `/`, or is exactly `AND`,
-   * `OR`, `NOT` or `IN`, makes its request fail with a 400.
+   * deleted too. To delete particular documents rather than whatever carries
+   * the ids at the time, delete them by internal ID with
+   * {@link deleteByInternalId}.
    * @param indexName - The name of the index to delete documents from.
    * @param documentIds - A non-empty array of source `id` values to delete.
    * @returns A promise resolving to the delete operation result.

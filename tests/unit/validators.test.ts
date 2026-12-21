@@ -119,6 +119,26 @@ describe('validators', () => {
       );
     });
 
+    // fixtures/query-builder/build.json → QRY-020-escape-reserved-word,
+    // QRY-020-escape-reserved-word-lowercase
+    it('escapes the first character of an operator word in capitals only', () => {
+      for (const word of ['AND', 'OR', 'NOT', 'IN']) {
+        expect(escapeSpecialChars(word)).toBe(`\\${word}`);
+      }
+      for (const value of ['or', 'Or', 'in', 'IN-7', 'ORE', 'NOTE']) {
+        expect(escapeSpecialChars(value)).toBe(value);
+      }
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-regex-shape, QRY-020-escape-facet-path
+    it('escapes the first / of a value that starts and ends with / only', () => {
+      expect(escapeSpecialChars('/sku/')).toBe('\\/sku/');
+      expect(escapeSpecialChars('/a b/')).toBe('\\/a\\ b/');
+      for (const value of ['/fiction/sci', '/a', '//', '/', 'a/b/']) {
+        expect(escapeSpecialChars(value)).toBe(value);
+      }
+    });
+
     // fixtures/query-builder/build.json → QRY-020-escape-not-whitespace
     it('leaves U+FEFF and U+001C to U+001F alone', () => {
       expect(escapeSpecialChars('k\ufeffl\u001cm\u001fn')).toBe('k\ufeffl\u001cm\u001fn');

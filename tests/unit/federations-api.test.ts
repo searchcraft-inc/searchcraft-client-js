@@ -321,8 +321,10 @@ describe('FederationApi', () => {
 
   // fixtures/requests/federations.json → OPS-040-create-with-ai
   describe('federation AI configuration (engine 0.12.0)', () => {
-    it('sends ai_enabled and ai with the ingest key and decodes a redacted response', async () => {
-      const stored = {
+    // Engine 0.12.0 answers with the stored federation; its ai block is the
+    // one sent, and the ingest key may see llm_api_key.
+    it('sends ai_enabled and ai with the ingest key and returns the stored federation', async () => {
+      const stored: Federation = {
         name: 'news',
         friendly_name: 'News',
         created_at: '2026-12-01T12:00:00Z',
@@ -334,8 +336,7 @@ describe('FederationApi', () => {
         ai_enabled: true,
         ai: {
           llm_provider: 'openai',
-          llm_base_url: null,
-          llm_region: null,
+          llm_api_key: 'sk-test',
           intent_detection_model: 'gpt-4o-mini',
           search_summary: { model: 'gpt-4o-mini' },
         },

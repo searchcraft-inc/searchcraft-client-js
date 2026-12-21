@@ -182,6 +182,31 @@ describe('DocumentApi', () => {
       );
     });
 
+    // fixtures/requests/documents.json → OPS-021-delete-by-ids-reserved-word-and-regex-shape
+    it('escapes ids the parser would read as an operator or a regular expression', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(3));
+
+      await new DocumentApi(mockConfig, mockHttpClient).batchDelete(createIndexName('products'), [
+        'OR',
+        '/sku/',
+        'IN-7',
+      ]);
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: {
+            query: [
+              { occur: 'should', exact: { ctx: 'id:\\OR' } },
+              { occur: 'should', exact: { ctx: 'id:\\/sku/' } },
+              { occur: 'should', exact: { ctx: 'id:IN-7' } },
+            ],
+            limit: 10000,
+          },
+        }),
+        'test-ingest-key'
+      );
+    });
+
     // fixtures/requests/documents.json → OPS-021-delete-by-id-leading-minus
     it('escapes a leading minus so the query is not a 400', async () => {
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(1));

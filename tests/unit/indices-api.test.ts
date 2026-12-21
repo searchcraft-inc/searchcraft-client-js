@@ -63,6 +63,35 @@ describe('IndexApi', () => {
         'test-read-key'
       );
     });
+
+    // spec OPS-032: unset optional ai members come back as null (engine 0.12.0)
+    it('types the null ai members the engine sends for unset settings', async () => {
+      const stored: IndexConfig = {
+        search_fields: ['title'],
+        fields: { title: { type: 'text' } },
+        ai_enabled: true,
+        ai: {
+          llm_provider: 'openai',
+          llm_region: null,
+          llm_base_url: null,
+          intent_detection_model: null,
+          search_summary: { model: 'gpt-4o-mini' },
+        },
+      };
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: stored },
+        headers: {},
+      });
+
+      const result = await new IndexApi(mockConfig, mockHttpClient).get(
+        createIndexName('test-index')
+      );
+
+      expect(result.ai?.llm_region).toBeNull();
+      expect(result.ai?.llm_base_url).toBeNull();
+      expect(result.ai?.intent_detection_model).toBeNull();
+    });
   });
 
   describe('create', () => {

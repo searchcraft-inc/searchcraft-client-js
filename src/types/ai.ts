@@ -75,10 +75,13 @@ export interface AIConfig {
   readonly search_summary?: SearchSummaryConfig;
   /** The LLM provider to use */
   readonly llm_provider: LLMProvider | (string & {});
-  /** AWS region for Bedrock provider */
-  readonly llm_region?: string;
-  /** Base URL for Ollama, llama.cpp server mode, or OpenAI-compatible APIs */
-  readonly llm_base_url?: string;
+  /** AWS region for Bedrock provider. The engine sends `null` when unset. */
+  readonly llm_region?: string | null;
+  /**
+   * Base URL for Ollama, llama.cpp server mode, or OpenAI-compatible APIs.
+   * The engine sends `null` when unset.
+   */
+  readonly llm_base_url?: string | null;
   /**
    * API key for OpenAI or compatible APIs that require one. Reads redact it
    * unless the key used holds the permission to see it.
@@ -87,9 +90,10 @@ export interface AIConfig {
   /**
    * The model used to detect the intent of a `semantic` query; setting it
    * enables `semantic` clauses (engine 0.12.0 and later). Self-hosted only:
-   * Searchcraft Cloud configures semantic search itself.
+   * Searchcraft Cloud configures semantic search itself. The engine sends
+   * `null` when unset.
    */
-  readonly intent_detection_model?: string;
+  readonly intent_detection_model?: string | null;
 }
 
 /**

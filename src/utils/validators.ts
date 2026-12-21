@@ -72,6 +72,12 @@ export const validateOffset = (offset: number): number => {
   return validateNonNegativeNumber(offset, 'offset');
 };
 
+/** Characters {@link escapeSpecialChars} escapes anywhere, and a leading `-`. */
+const SPECIAL_CHARS = /[+,^`:{}"[\]()~!\\*<>'\p{White_Space}]|^-/gu;
+
+/** Values the query parser reads as operators unless escaped. */
+const OPERATOR_WORDS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT', 'IN']);
+
 /**
  * Escapes the query language's reserved characters so a value is matched
  * literally. Each of these gets a backslash in front:
@@ -84,16 +90,22 @@ export const validateOffset = (offset: number): number => {
  *   tab, line feed, no-break space and the other Unicode spaces), because any
  *   of them ends a term;
  * - a `-` at the start of the value, which would otherwise be a 400. A `-`
- *   later in the value is already literal and is left alone.
+ *   later in the value is already literal and is left alone;
+ * - the first character of a value that is exactly `AND`, `OR`, `NOT` or `IN`
+ *   (the parser's operators, in capitals), and of a value of three or more
+ *   characters that starts and ends with `/` (a regular expression, which the
+ *   engine refuses). Both would otherwise be a 400. Any other `/` is left
+ *   alone, so facet paths such as `/fiction/sci` still work.
  *
  * Nothing else is escaped: the parser keeps a backslash in front of a
  * character it does not treat as special, so escaping more would change the
  * term. Use it for values from user input that go into a clause's `ctx` or a
  * query builder step; the builder does not escape for you.
  *
- * Two kinds of value still fail after escaping, with a 400 rather than a
- * wider match: one that starts and ends with `/` (a regular expression, which
- * the engine refuses), and one that is exactly `AND`, `OR`, `NOT` or `IN`.
+ * For the operator words and the `/…/` shape, the backslash stays in the
+ * term, as it does for `<` and `>`; a `text` field's tokenizer drops it, so
+ * the value matches as itself. On a `facet` field, a value that starts and
+ * ends with `/` is a 400 either way.
  * @param value - The raw value to escape.
  * @returns The escaped string, safe to use as a literal in a Searchcraft query.
  * @example
@@ -101,8 +113,9 @@ export const validateOffset = (offset: number): number => {
  * // { exact: { ctx: 'title:C\\+\\+\\ \\(2nd\\ ed.\\)' } }
  */
 export const escapeSpecialChars = (value: string): string => {
-  const specialChars = /[+,^`:{}"[\]()~!\\*<>'\p{White_Space}]|^-/gu;
-  return value.replace(specialChars, '\\$&');
+  const escaped = value.replace(SPECIAL_CHARS, '\\$&');
+  const regexShape = value.length >= 3 && value.startsWith('/') && value.endsWith('/');
+  return OPERATOR_WORDS.has(value) || regexShape ? `\\${escaped}` : escaped;
 };
 
 /**
