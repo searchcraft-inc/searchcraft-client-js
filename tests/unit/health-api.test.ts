@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HealthApi } from '../../src/api/health';
 import type { HttpClient } from '../../src/core/http';
-import { createApiKey } from '../../src/types/index';
+import { createApiKey, NetworkError } from '../../src/types/index';
 
 describe('HealthApi', () => {
   const mockConfig = {
@@ -58,6 +58,22 @@ describe('HealthApi', () => {
       const result = await api.check();
 
       expect(result.data).toBe('Searchcraft is healthy.');
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/healthcheck' }),
+        undefined
+      );
+    });
+
+    it('propagates a network failure when sent without a key', async () => {
+      const failure = new NetworkError('Network request failed');
+      vi.mocked(mockHttpClient.request).mockRejectedValueOnce(failure);
+
+      const api = new HealthApi(
+        { endpointUrl: 'http://localhost:8000', ingestKey: createApiKey('test-ingest-key') },
+        mockHttpClient
+      );
+
+      await expect(api.check()).rejects.toBe(failure);
       expect(mockHttpClient.request).toHaveBeenLastCalledWith(
         expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/healthcheck' }),
         undefined

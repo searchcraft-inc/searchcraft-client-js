@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeasureApi } from '../../src/api/measure';
 import type { HttpClient } from '../../src/core/http';
 import type { MeasureRequest } from '../../src/types/index';
-import { ConfigurationError, createApiKey } from '../../src/types/index';
+import { ConfigurationError, createApiKey, NetworkError } from '../../src/types/index';
 
 describe('MeasureApi', () => {
   const mockConfig = {
@@ -80,6 +80,18 @@ describe('MeasureApi', () => {
       const result = await api.getStatus();
 
       expect(result).toEqual({ enabled: false });
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/measure/status' }),
+        undefined
+      );
+    });
+    it('propagates a network failure when sent without a key', async () => {
+      const failure = new NetworkError('Network request failed');
+      vi.mocked(mockHttpClient.request).mockRejectedValueOnce(failure);
+
+      const api = new MeasureApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.getStatus()).rejects.toBe(failure);
       expect(mockHttpClient.request).toHaveBeenLastCalledWith(
         expect.objectContaining({ method: 'GET', path: 'http://localhost:8000/measure/status' }),
         undefined

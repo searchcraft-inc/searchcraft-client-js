@@ -16,6 +16,11 @@ export interface SseEvent {
 /**
  * Parses a ReadableStream of SSE bytes into discrete events.
  * The parser treats either "\n\n" or "\r\n\r\n" as an event boundary.
+ *
+ * When iteration ends before the stream does (the consumer breaks out of
+ * `for await`, or reading fails), the stream is cancelled, which closes the
+ * response body so the engine stops generating. Releasing the reader alone
+ * would leave the connection open.
  * @param stream - Raw byte stream from a fetch Response.body.
  * @returns An async iterable of {@link SseEvent}s.
  */
@@ -23,11 +28,13 @@ export async function* parseSseStream(stream: ReadableStream<Uint8Array>): Async
   const reader = stream.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let ended = false;
 
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) {
+        ended = true;
         if (buffer.length > 0) {
           const event = parseEventBlock(buffer);
           if (event) yield event;
@@ -47,6 +54,10 @@ export async function* parseSseStream(stream: ReadableStream<Uint8Array>): Async
       }
     }
   } finally {
+    if (!ended) {
+      // An errored stream rejects cancel(); there is nothing left to close.
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }

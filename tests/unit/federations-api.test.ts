@@ -90,6 +90,15 @@ describe('FederationApi', () => {
         'test-read-key'
       );
     });
+
+    it('fails before sending when no read key is configured (no fallback to ingest)', async () => {
+      const api = new FederationApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.get(createFederationName('test_federation'))).rejects.toThrow(
+        new ConfigurationError('readKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
   });
 
   describe('delete', () => {
@@ -158,9 +167,12 @@ describe('FederationApi', () => {
 
   describe('create', () => {
     it('should create a federation via POST /federation', async () => {
+      // fixtures/requests/federations.json → OPS-040-create: the engine
+      // answers with the stored federation, not a message.
+      const stored: Federation = { ...mockFederation, name: 'global', friendly_name: 'Global' };
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
-        data: { status: 200, data: 'federation created' },
+        data: { status: 200, data: stored },
         headers: {},
       });
 
@@ -173,7 +185,7 @@ describe('FederationApi', () => {
 
       const result = await api.create(request);
 
-      expect(result).toBe('federation created');
+      expect(result).toEqual(stored);
       expect(mockHttpClient.request).toHaveBeenCalledWith(
         expect.objectContaining({
           method: 'POST',
@@ -183,13 +195,24 @@ describe('FederationApi', () => {
         'test-ingest-key'
       );
     });
+
+    it('fails before sending when no ingest key is configured (no fallback to admin)', async () => {
+      const api = new FederationApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.create({ name: 'news', friendly_name: 'News', index_configurations: [] })
+      ).rejects.toThrow(new ConfigurationError('ingestKey is required for this operation'));
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
   });
 
   describe('update', () => {
     it('should update a federation via PUT /federation/:name', async () => {
+      // fixtures/requests/federations.json → OPS-040-update
+      const stored: Federation = { ...mockFederation, name: 'global', friendly_name: 'Global' };
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
-        data: { status: 200, data: 'federation updated' },
+        data: { status: 200, data: stored },
         headers: {},
       });
 
@@ -200,7 +223,9 @@ describe('FederationApi', () => {
         index_configurations: [{ name: 'products', weight_multiplier: 2.0 }],
       };
 
-      await api.update(createFederationName('global'), request);
+      const result = await api.update(createFederationName('global'), request);
+
+      expect(result).toEqual(stored);
 
       expect(mockHttpClient.request).toHaveBeenCalledWith(
         expect.objectContaining({

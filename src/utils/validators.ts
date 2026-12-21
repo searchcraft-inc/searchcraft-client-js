@@ -74,17 +74,26 @@ export const validateOffset = (offset: number): number => {
 
 /**
  * Escapes the query language's reserved characters so a value is matched
- * literally: `+`, `,`, `^`, the backtick, `:`, `{`, `}`, `"`, `[`, `]`, `(`,
- * `)`, `~`, `!`, `\`, `*`, space, `<`, `>` and `'` each get a backslash in
- * front. The Search page does not list `<`, `>` and `'`, but the engine's
- * parser reads `field:>v` and `field:<v` as open ranges and an unescaped `'`
- * as the start of a quoted phrase. Use it for values from user input that go
- * into a clause's `ctx` or a query builder step; the builder does not escape
- * for you.
+ * literally. Each of these gets a backslash in front:
  *
- * Two values still fail after escaping, with a 400 rather than a wider match:
- * one that starts with `-`, and one that starts and ends with `/` (a regular
- * expression, which the engine refuses).
+ * - `+`, `,`, `^`, the backtick, `:`, `{`, `}`, `"`, `[`, `]`, `(`, `)`, `~`,
+ *   `!`, `\` and `*`;
+ * - `<`, `>` and `'`: the parser reads `field:>v` and `field:<v` as open
+ *   ranges and an unescaped `'` as the start of a quoted phrase;
+ * - every whitespace character (the Unicode `White_Space` property: space,
+ *   tab, line feed, no-break space and the other Unicode spaces), because any
+ *   of them ends a term;
+ * - a `-` at the start of the value, which would otherwise be a 400. A `-`
+ *   later in the value is already literal and is left alone.
+ *
+ * Nothing else is escaped: the parser keeps a backslash in front of a
+ * character it does not treat as special, so escaping more would change the
+ * term. Use it for values from user input that go into a clause's `ctx` or a
+ * query builder step; the builder does not escape for you.
+ *
+ * Two kinds of value still fail after escaping, with a 400 rather than a
+ * wider match: one that starts and ends with `/` (a regular expression, which
+ * the engine refuses), and one that is exactly `AND`, `OR`, `NOT` or `IN`.
  * @param value - The raw value to escape.
  * @returns The escaped string, safe to use as a literal in a Searchcraft query.
  * @example
@@ -92,7 +101,7 @@ export const validateOffset = (offset: number): number => {
  * // { exact: { ctx: 'title:C\\+\\+\\ \\(2nd\\ ed.\\)' } }
  */
 export const escapeSpecialChars = (value: string): string => {
-  const specialChars = /[+,^`:{}"[\]()~!\\* <>']/g;
+  const specialChars = /[+,^`:{}"[\]()~!\\*<>'\p{White_Space}]|^-/gu;
   return value.replace(specialChars, '\\$&');
 };
 

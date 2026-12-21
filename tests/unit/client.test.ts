@@ -253,6 +253,30 @@ describe('wire contract (default HTTP client)', () => {
     expect(sentRequest().headers.get('authorization')).toBe('admin-key');
   });
 
+  // fixtures/config/construction.json → CFG-020-admin-only
+  it('a client with only an admin key deletes an index with it', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 200, data: 'index deleted' }));
+
+    await client({ readKey: undefined, ingestKey: undefined }).indices.delete(
+      createIndexName('products')
+    );
+
+    const request = sentRequest();
+    expect(request.url).toBe('https://sc.test/index/products');
+    expect(request.method).toBe('DELETE');
+    expect(request.headers.get('authorization')).toBe('admin-key');
+  });
+
+  it('a client with only an admin key still refuses a search before sending', async () => {
+    await expect(
+      client({ readKey: undefined, ingestKey: undefined }).search.searchIndex(
+        createIndexName('products'),
+        { query: { fuzzy: { ctx: 'x' } } }
+      )
+    ).rejects.toThrow(new ConfigurationError('readKey is required for this operation'));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   // fixtures/requests/indexes.json → KEY-011-update-with-ai-without-admin-key
   it('index update with AI settings and no admin key: configuration error, nothing sent', async () => {
     await expect(

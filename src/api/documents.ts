@@ -85,12 +85,14 @@ export class DocumentApi {
   /**
    * Deletes a document from an index by its source ID (your own `id` field).
    * Uses DELETE /index/:index/documents/query with an escaped `exact` query on
-   * `id` and `limit: 10000`, so every copy of a document inserted more than
-   * once under the same id is removed, and an id containing spaces or query
-   * syntax matches only itself.
+   * `id` and `limit: 10000`, so copies of a document inserted more than once
+   * under the same id are removed too, and an id containing whitespace or
+   * query syntax matches only itself (see {@link escapeSpecialChars}).
    *
    * One request removes at most 10,000 documents. When the result reports a
    * `num_removed` of 10,000, more copies may remain: commit, then delete again.
+   * An id that starts and ends with `/`, or is exactly `AND`, `OR`, `NOT` or
+   * `IN`, cannot be matched this way: the engine answers 400.
    * @param indexName - The name of the index to delete the document from.
    * @param documentId - The source `id` value of the document to delete.
    * @returns A promise resolving to the delete operation result.
@@ -177,15 +179,26 @@ export class DocumentApi {
    * repeated id is sent once, in the position of its first occurrence; ids are
    * compared by their escaped clause text, so `3` and `'3'` are the same id.
    *
-   * One request removes at most 10,000 documents. When a request reports a
-   * `num_removed` of 10,000, more may remain: commit, then delete again.
+   * One request removes at most 10,000 documents, counting every copy of
+   * every id in it.
    *
    * More than 1,000 ids are sent as several requests of at most 1,000 ids
    * each, one after another; the result then adds up `num_removed` and keeps
    * the last `detail`. Because `num_removed` is the sum of the requests'
-   * counts, a document matched by two different ids in different requests
-   * counts twice until the deletes are committed. If a request fails, the
-   * error is thrown and the batches sent before it have already been deleted.
+   * counts:
+   *
+   * - a `num_removed` of 10,000 or more means one request may have reached
+   *   the limit and more may remain: commit, then delete again. Checking for
+   *   exactly 10,000 misses a capped request followed by others;
+   * - a document matched by two different ids in different requests counts
+   *   twice until the deletes are committed.
+   *
+   * If a request fails, the error is thrown and the batches sent before it
+   * have already been deleted; the error does not say which ids were sent.
+   * Each request matches the index as it is when the request arrives, so a
+   * document inserted under one of the ids while earlier requests run is
+   * deleted too. An id that starts and ends with `/`, or is exactly `AND`,
+   * `OR`, `NOT` or `IN`, makes its request fail with a 400.
    * @param indexName - The name of the index to delete documents from.
    * @param documentIds - A non-empty array of source `id` values to delete.
    * @returns A promise resolving to the delete operation result.

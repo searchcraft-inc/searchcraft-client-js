@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseSseStream } from '../../src/utils/sse';
 
 function stringToStream(input: string | string[]): ReadableStream<Uint8Array> {
@@ -63,5 +63,53 @@ describe('parseSseStream', () => {
     const stream = stringToStream('event: delta\r\ndata: ok\r\n\r\n');
     const events = await drain(parseSseStream(stream));
     expect(events).toEqual([{ event: 'delta', data: 'ok', id: undefined }]);
+  });
+  // spec CXL-012, CXL-013: leaving a stream early closes the response body
+  it('cancels the stream when the consumer stops before it ends', async () => {
+    const cancel = vi.fn();
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: delta\ndata: a\n\nevent: delta\ndata: b\n\n'));
+      },
+      cancel,
+    });
+
+    for await (const event of parseSseStream(stream)) {
+      expect(event.data).toBe('a');
+      break;
+    }
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(stream.locked).toBe(false);
+  });
+
+  it('does not cancel a stream that ended on its own', async () => {
+    const cancel = vi.fn();
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: done\ndata: {}\n\n'));
+        controller.close();
+      },
+      cancel,
+    });
+
+    await drain(parseSseStream(stream));
+
+    expect(cancel).not.toHaveBeenCalled();
+    expect(stream.locked).toBe(false);
+  });
+
+  it('rethrows a read failure without masking it with the cancel', async () => {
+    const failure = new TypeError('terminated');
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(failure);
+      },
+    });
+
+    await expect(drain(parseSseStream(stream))).rejects.toBe(failure);
+    expect(stream.locked).toBe(false);
   });
 });

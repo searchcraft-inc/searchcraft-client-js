@@ -175,6 +175,57 @@ describe('SearchApi', () => {
 
   // fixtures/streaming/parsing.json → OPS-012-federation-summary-request,
   // fixtures/config/key-selection.json → KEY-010-federation-summary-uses-read-slot
+  // spec CXL-013: breaking out of a summary stream closes the response body
+  describe('leaving a summary stream early', () => {
+    const openStream = (cancel: () => void): ReadableStream<Uint8Array> => {
+      const encoder = new TextEncoder();
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: delta\ndata: {"content":"a"}\n\n'));
+        },
+        cancel,
+      });
+    };
+
+    it('cancels the index summary body', async () => {
+      const cancel = vi.fn();
+      vi.mocked(mockHttpClient.stream).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        body: openStream(cancel),
+      });
+
+      for await (const event of new SearchApi(mockConfig, mockHttpClient).searchSummary(
+        createIndexName('products'),
+        { query: { fuzzy: { ctx: 'x' } } }
+      )) {
+        expect(event).toEqual({ type: 'delta', data: { content: 'a' } });
+        break;
+      }
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels the federation summary body', async () => {
+      const cancel = vi.fn();
+      vi.mocked(mockHttpClient.stream).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        body: openStream(cancel),
+      });
+
+      for await (const event of new SearchApi(mockConfig, mockHttpClient).searchFederationSummary(
+        createFederationName('news'),
+        { query: { fuzzy: { ctx: 'x' } } }
+      )) {
+        expect(event).toEqual({ type: 'delta', data: { content: 'a' } });
+        break;
+      }
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('searchFederationSummary', () => {
     it('streams events from POST /federation/:name/search/summary with the read key', async () => {
       vi.mocked(mockHttpClient.stream).mockResolvedValueOnce({

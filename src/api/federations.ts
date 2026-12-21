@@ -136,17 +136,18 @@ export class FederationApi {
    * and every `weight_multiplier` must be positive. `ai_enabled` and `ai`
    * (engine 0.12.0+) configure the federation's own AI features.
    * @param request - The federation to create.
-   * @returns A promise resolving to the operation result.
+   * @returns A promise resolving to the federation as stored, the same shape
+   *   as {@link get} returns.
    * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
    * @throws {AuthenticationError} When the API key is invalid or lacks write permissions.
    * @throws {ApiError} When the server returns a non-2xx response, including when a named index does not exist.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
-  async create(request: FederationRequest): Promise<FederationOperationResponse> {
+  async create(request: FederationRequest): Promise<Federation> {
     const apiKey = getApiKey(this.config, 'write');
     const path = `${this.config.endpointUrl}/federation`;
 
-    const response = await this.httpClient.request<ApiResponse<FederationOperationResponse>>(
+    const response = await this.httpClient.request<ApiResponse<Federation>>(
       { method: 'POST', path, body: request, timeout: this.config.timeout },
       apiKey
     );
@@ -164,21 +165,18 @@ export class FederationApi {
    * `ai_enabled: false` turns AI off.
    * @param federationName - The federation to update.
    * @param request - The replacement federation configuration.
-   * @returns A promise resolving to the operation result.
+   * @returns A promise resolving to the federation as stored after the update.
    * @throws {ConfigurationError} When `adminKey` is not set in the client configuration.
    * @throws {AuthenticationError} When the API key is invalid or lacks the permission,
    *   or the federation does not exist.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
-  async update(
-    federationName: FederationName,
-    request: FederationRequest
-  ): Promise<FederationOperationResponse> {
+  async update(federationName: FederationName, request: FederationRequest): Promise<Federation> {
     const apiKey = getApiKey(this.config, 'admin');
     const path = `${this.config.endpointUrl}/federation/${federationName}`;
 
-    const response = await this.httpClient.request<ApiResponse<FederationOperationResponse>>(
+    const response = await this.httpClient.request<ApiResponse<Federation>>(
       { method: 'PUT', path, body: request, timeout: this.config.timeout },
       apiKey
     );

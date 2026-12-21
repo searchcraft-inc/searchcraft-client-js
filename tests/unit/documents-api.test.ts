@@ -168,6 +168,34 @@ describe('DocumentApi', () => {
       );
     });
 
+    // fixtures/requests/documents.json → OPS-021-delete-by-id-tab
+    it('escapes a tab so the id is not split into two terms', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(1));
+
+      await new DocumentApi(mockConfig, mockHttpClient).delete(createIndexName('products'), 'a\tb');
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: { query: { exact: { ctx: 'id:a\\\tb' } }, limit: 10000 },
+        }),
+        'test-ingest-key'
+      );
+    });
+
+    // fixtures/requests/documents.json → OPS-021-delete-by-id-leading-minus
+    it('escapes a leading minus so the query is not a 400', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce(deleted(1));
+
+      await new DocumentApi(mockConfig, mockHttpClient).delete(createIndexName('products'), '-sku');
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: { query: { exact: { ctx: 'id:\\-sku' } }, limit: 10000 },
+        }),
+        'test-ingest-key'
+      );
+    });
+
     it('should throw ValidationError if documentId is empty', async () => {
       const api = new DocumentApi(mockConfig, mockHttpClient);
       const indexName = createIndexName('test-index');

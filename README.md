@@ -120,6 +120,8 @@ const client = createClient({
 The client picks the key for every call; you never pass one per call. If the
 key a call needs is not configured, the call throws a `ConfigurationError`
 before anything is sent. The client never falls back to a different key.
+A client needs at least one key, and any one is enough: a client with only an
+`adminKey`, for index and key management, is valid.
 
 | Key | Permissions | Used for |
 | --- | --- | --- |
@@ -139,7 +141,6 @@ admin key:
 // await client.auth.createKey({ name: 'provisioning', permissions: permissionPresets.SUPER_USER, status: 'active' });
 const provisioning = createClient({
   endpointUrl: 'https://your-instance.com',
-  ingestKey: createApiKey('your-ingest-key'),
   adminKey: createApiKey('your-super-user-key'),
 });
 ```
@@ -577,9 +578,10 @@ const federations = await client.federations.list();
 // Get a specific federation
 const federation = await client.federations.get(federationName);
 
-// Create a federation (ingest key). Engine 0.12.0 and later: a federation has
-// its own AI configuration, used by federation summaries and semantic search.
-await client.federations.create({
+// Create a federation (ingest key); resolves to the stored federation, with
+// ai.llm_api_key redacted. Engine 0.12.0 and later: a federation has its own
+// AI configuration, used by federation summaries and semantic search.
+const created = await client.federations.create({
   name: 'my-federation',
   friendly_name: 'My Federation',
   index_configurations: [{ name: 'products', weight_multiplier: 1.0 }],

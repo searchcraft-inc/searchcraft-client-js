@@ -112,6 +112,18 @@ describe('validators', () => {
       expect(escapeSpecialChars(">10 <=5 O'Brien")).toBe("\\>10\\ \\<=5\\ O\\'Brien");
     });
 
+    // fixtures/query-builder/build.json → QRY-020-escape-whitespace-and-leading-minus
+    it('escapes every Unicode whitespace character and a leading minus', () => {
+      expect(escapeSpecialChars('-a\tb\nc\u00a0d\u2003e\u0085f\u000bg-h')).toBe(
+        '\\-a\\\tb\\\nc\\\u00a0d\\\u2003e\\\u0085f\\\u000bg-h'
+      );
+    });
+
+    // fixtures/query-builder/build.json → QRY-020-escape-not-whitespace
+    it('leaves U+FEFF and U+001C to U+001F alone', () => {
+      expect(escapeSpecialChars('k\ufeffl\u001cm\u001fn')).toBe('k\ufeffl\u001cm\u001fn');
+    });
+
     it('is exported from the package root', async () => {
       const root = await import('../../src/index');
       expect(root.escapeSpecialChars).toBe(escapeSpecialChars);

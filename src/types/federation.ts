@@ -62,7 +62,8 @@ export interface Federation {
 }
 
 /**
- * Success message returned by federation mutating operations
+ * Success message returned by `federations.delete`. `create` and `update`
+ * return the stored {@link Federation} instead.
  */
 export type FederationOperationResponse = string;
 

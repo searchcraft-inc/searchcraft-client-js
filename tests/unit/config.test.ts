@@ -35,6 +35,15 @@ describe('config', () => {
       expect(() => validateConfig(config)).toThrow(ConfigurationError);
     });
 
+    // fixtures/config/construction.json → CFG-020-admin-only
+    it('should accept adminKey only', () => {
+      const config = {
+        endpointUrl: 'http://localhost:8000',
+        adminKey: createApiKey('test-admin-key'),
+      };
+      expect(() => validateConfig(config)).not.toThrow();
+    });
+
     it('should accept ingestKey only', () => {
       const config = {
         endpointUrl: 'http://localhost:8000',
