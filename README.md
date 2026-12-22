@@ -101,7 +101,7 @@ const client = createClient({
   readKey: createApiKey('your-read-key'),
   ingestKey: createApiKey('your-ingest-key'), // Optional, for document operations
   adminKey: createApiKey('your-admin-key'), // Optional, only needed for self-hosted clusters
-  timeout: 30000, // Optional, default 30 seconds
+  timeout: 30000, // Optional, in milliseconds for the whole call; default 30 seconds
   headers: {
     // Optional Searchcraft headers for analytics and tracking:
     'X-Sc-User-Id': 'user-123', // Unique identifier for the current user
@@ -114,6 +114,8 @@ const client = createClient({
 > **Note:** The `adminKey` is only required for self-hosted Searchcraft clusters. If you're using Searchcraft Cloud, you do not need to provide an admin key.
 
 > **Runtime notes:** Streaming endpoints (e.g. [`searchSummary`](#ai-powered-search-summaries)) require a runtime with WHATWG `ReadableStream` support — Node.js 18+, Deno, Bun, or any modern browser. When running on Node.js the client automatically sets a `User-Agent: searchcraft-client-js/<version>` header; in browsers the header is suppressed because `User-Agent` is forbidden by the fetch specification.
+
+> **Custom headers:** `headers` are sent with every request, streamed summaries included. They never replace the headers the client manages: an `Authorization` header throws `ConfigurationError`, `Content-Type` is ignored, and on Node.js a `User-Agent` is placed in front of the client's own. In browsers, the engine's CORS policy allows only the three `X-Sc-*` headers above, so any other custom header makes the browser block the request unless a proxy in front of the engine allows it.
 
 #### Which key each call uses
 

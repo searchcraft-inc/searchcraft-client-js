@@ -15,7 +15,7 @@ import { TransactionApi } from '../api/transactions.js';
 import type { SearchcraftConfig } from '../types/index.js';
 import { createConfig } from './config.js';
 import type { HttpClient } from './http.js';
-import { createHttpClient } from './http.js';
+import { createHttpClient, withDefaultHeaders } from './http.js';
 
 /**
  * Main Searchcraft client class
@@ -43,7 +43,7 @@ export class SearchcraftClient {
    */
   constructor(config: SearchcraftConfig, httpClient?: HttpClient) {
     this.config = createConfig(config);
-    this.httpClient = httpClient ?? createHttpClient();
+    this.httpClient = withDefaultHeaders(httpClient ?? createHttpClient(), this.config.headers);
 
     // Initialize API modules
     this.search = new SearchApi(this.config, this.httpClient);

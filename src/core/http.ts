@@ -24,6 +24,8 @@ import { CLIENT_USER_AGENT, isNodeRuntime } from './version.js';
 export interface HttpClient {
   /**
    * Executes an HTTP request against the Searchcraft API.
+   * The timeout, when provided, is one deadline for the whole call, reading the
+   * response body included.
    * @param options - Request options including method, path, optional body, headers, and timeout.
    * @param apiKey - The API key to send as the `Authorization` header. `undefined` means
    *   send no `Authorization` header at all; the client does this only for the public
@@ -60,9 +62,45 @@ export interface HttpClient {
 }
 
 /**
- * Creates headers for the request.
+ * Returns an HTTP client that sends `headers` with every request and stream it
+ * passes on to `httpClient`. Wrapping the client once means no API module has to
+ * remember the configured headers, and custom {@link HttpClient}
+ * implementations receive them in `options.headers`.
+ * @param httpClient - The client that sends the requests.
+ * @param headers - The configured headers. A header set on a single request wins
+ *   over a configured one of the same name, in any letter case.
+ * @returns The wrapped client, or `httpClient` itself when there are no headers to add.
+ */
+export const withDefaultHeaders = (
+  httpClient: HttpClient,
+  headers: Readonly<Record<string, string>> | undefined
+): HttpClient => {
+  if (!headers || Object.keys(headers).length === 0) return httpClient;
+
+  const merge = (options: HttpRequestOptions): HttpRequestOptions => {
+    const requestNames = new Set(
+      Object.keys(options.headers ?? {}).map((name) => name.toLowerCase())
+    );
+    const defaults = Object.entries(headers).filter(
+      ([name]) => !requestNames.has(name.toLowerCase())
+    );
+    return { ...options, headers: { ...Object.fromEntries(defaults), ...options.headers } };
+  };
+
+  return {
+    request: <T>(options: HttpRequestOptions, apiKey?: ApiKey) =>
+      httpClient.request<T>(merge(options), apiKey),
+    stream: (options, apiKey) => httpClient.stream(merge(options), apiKey),
+  };
+};
+
+/**
+ * Creates headers for the request. Custom headers never replace the ones the
+ * client manages: `Authorization` and `Content-Type` are dropped from
+ * `customHeaders` in any letter case, and on Node.js a custom `User-Agent` goes
+ * in front of the client's own.
  * @param apiKey - The API key used for the `Authorization` header; `undefined` omits the header.
- * @param customHeaders - Optional additional headers to merge in (override defaults).
+ * @param customHeaders - Optional additional headers to merge in.
  * @returns A headers record with `Content-Type` and, when a key is given, `Authorization` set.
  */
 const createHeaders = (
@@ -77,13 +115,20 @@ const createHeaders = (
   }
   // `User-Agent` is a forbidden header in browsers and setting it has no
   // effect, so only emit one when running server-side on Node.js.
-  if (isNodeRuntime()) {
+  const isNode = isNodeRuntime();
+  if (isNode) {
     headers['User-Agent'] = CLIENT_USER_AGENT;
   }
-  return {
-    ...headers,
-    ...customHeaders,
-  };
+  for (const [name, value] of Object.entries(customHeaders ?? {})) {
+    const lowerName = name.toLowerCase();
+    if (lowerName === 'authorization' || lowerName === 'content-type') continue;
+    if (lowerName === 'user-agent' && isNode) {
+      headers['User-Agent'] = `${value} ${CLIENT_USER_AGENT}`.trim();
+    } else {
+      headers[name] = value;
+    }
+  }
+  return headers;
 };
 
 /**
@@ -221,8 +266,7 @@ export class FetchHttpClient implements HttpClient {
         signal: fetchSignal,
       });
 
-      clearTimeout(timeoutId);
-
+      // The timeout keeps running here: it covers reading the body too.
       const data = (await response.json()) as T;
 
       if (!response.ok) {
@@ -241,8 +285,6 @@ export class FetchHttpClient implements HttpClient {
         headers: Object.freeze(responseHeaders),
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-
       // Re-throw our custom errors, even if the caller aborted after they occurred
       if (
         error instanceof ApiError ||
@@ -264,6 +306,8 @@ export class FetchHttpClient implements HttpClient {
       }
 
       throw new NetworkError('Unknown error occurred');
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 

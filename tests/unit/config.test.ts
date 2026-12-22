@@ -62,6 +62,30 @@ describe('config', () => {
     });
   });
 
+  describe('custom headers', () => {
+    const withHeaders = (headers: Record<string, string>) => ({
+      endpointUrl: 'http://localhost:8000',
+      readKey: createApiKey('test-read-key'),
+      headers,
+    });
+
+    // fixtures/config/construction.json → CFG-004-authorization-header
+    it.each(['Authorization', 'authorization'])('rejects %s', (name) => {
+      expect(() => validateConfig(withHeaders({ [name]: 'other-key' }))).toThrow(
+        ConfigurationError
+      );
+    });
+
+    it('rejects names and values that are not valid HTTP, without printing the value', () => {
+      expect(() => validateConfig(withHeaders({ 'bad name': 'v' }))).toThrow(ConfigurationError);
+
+      const validate = () => validateConfig(withHeaders({ 'X-Token': 'secret\r\nX-Other: 1' }));
+      expect(validate).toThrow(ConfigurationError);
+      expect(validate).toThrow(/X-Token/);
+      expect(validate).not.toThrow(/secret/);
+    });
+  });
+
   describe('createConfig', () => {
     it('should normalize configuration', () => {
       const config = createConfig({
