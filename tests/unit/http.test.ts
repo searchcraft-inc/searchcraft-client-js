@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import packageJson from '../../package.json';
 import { createHttpClient } from '../../src/core/http';
+import { CLIENT_USER_AGENT, CLIENT_VERSION } from '../../src/core/version';
 import {
   ApiError,
   AuthenticationError,
@@ -109,7 +111,7 @@ describe('HttpClient', () => {
       );
     });
 
-    it('should allow custom headers to override User-Agent', async () => {
+    it('should place a custom User-Agent in front of its own', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -130,9 +132,37 @@ describe('HttpClient', () => {
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:8000/test',
         expect.objectContaining({
-          headers: expect.objectContaining({ 'User-Agent': 'my-app/1.0' }),
+          headers: expect.objectContaining({
+            'User-Agent': `my-app/1.0 ${CLIENT_USER_AGENT}`,
+          }),
         })
       );
+    });
+
+    it('reports the package version', () => {
+      expect(CLIENT_VERSION).toBe(packageJson.version);
+    });
+
+    it('never lets custom headers replace Authorization or Content-Type', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({}),
+      });
+
+      await createHttpClient().request(
+        {
+          method: 'GET',
+          path: 'http://localhost:8000/test',
+          headers: { authorization: 'other', 'content-type': 'text/plain' },
+        },
+        createApiKey('test-key')
+      );
+
+      const headers = new Headers(mockFetch.mock.calls[0]?.[1]?.headers);
+      expect(headers.get('authorization')).toBe('test-key');
+      expect(headers.get('content-type')).toBe('application/json');
     });
 
     it('should include custom headers', async () => {

@@ -11,6 +11,8 @@ import { ConfigurationError } from '../types/index.js';
  * @throws {ConfigurationError} When `endpointUrl` is missing or not a valid URL.
  * @throws {ConfigurationError} When none of `readKey`, `ingestKey` and `adminKey` is provided.
  * @throws {ConfigurationError} When `timeout` is provided but is not a positive number.
+ * @throws {ConfigurationError} When `headers` has an `Authorization` header, or a name or value
+ *   that is not valid in an HTTP header.
  */
 export const validateConfig = (config: SearchcraftConfig): void => {
   if (!config.endpointUrl) {
@@ -33,6 +35,20 @@ export const validateConfig = (config: SearchcraftConfig): void => {
   // Validate timeout if provided
   if (config.timeout !== undefined && config.timeout <= 0) {
     throw new ConfigurationError('timeout must be a positive number');
+  }
+
+  for (const [name, value] of Object.entries(config.headers ?? {})) {
+    if (name.toLowerCase() === 'authorization') {
+      throw new ConfigurationError(
+        'headers must not contain Authorization: set readKey, ingestKey or adminKey instead'
+      );
+    }
+    try {
+      new Headers([[name, value]]);
+    } catch {
+      // The value is left out of the message, since it may be a secret.
+      throw new ConfigurationError(`headers has an invalid name or value: ${JSON.stringify(name)}`);
+    }
   }
 };
 

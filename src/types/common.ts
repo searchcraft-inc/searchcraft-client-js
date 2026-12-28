@@ -95,7 +95,19 @@ export interface SearchcraftConfig {
    * Not needed for Searchcraft Cloud.
    */
   readonly adminKey?: ApiKey;
+  /**
+   * Milliseconds allowed for a whole call, reading the response body included.
+   * For streamed summaries it covers only the wait for the response headers.
+   * Defaults to 30000.
+   */
   readonly timeout?: number;
+  /**
+   * Extra headers sent with every request, such as `X-Sc-User-Id` for
+   * analytics. They never replace the headers the client manages:
+   * `Authorization` is rejected with a `ConfigurationError`, `Content-Type`
+   * (and `Accept` on streamed summaries) is ignored, and on Node.js a
+   * `User-Agent` is placed in front of the client's own.
+   */
   readonly headers?: Readonly<Record<string, string>>;
 }
 

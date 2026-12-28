@@ -1,10 +1,11 @@
 /**
  * Client version metadata.
  *
- * Keep {@link CLIENT_VERSION} in sync with the `version` field in package.json.
+ * Keep {@link CLIENT_VERSION} in sync with the `version` field in package.json;
+ * a unit test fails when they differ.
  */
 
-export const CLIENT_VERSION = '0.2.0';
+export const CLIENT_VERSION = '0.3.0';
 
 /**
  * Returns true when running in a Node.js-like environment where
