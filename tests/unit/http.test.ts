@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import packageJson from '../../package.json';
 import { createHttpClient } from '../../src/core/http';
+import { CLIENT_USER_AGENT, CLIENT_VERSION } from '../../src/core/version';
 import {
   ApiError,
   AuthenticationError,
   createApiKey,
   NetworkError,
   NotFoundError,
+  RequestAbortedError,
 } from '../../src/types/index';
 
 // Mock fetch
@@ -108,7 +111,7 @@ describe('HttpClient', () => {
       );
     });
 
-    it('should allow custom headers to override User-Agent', async () => {
+    it('should place a custom User-Agent in front of its own', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -129,9 +132,37 @@ describe('HttpClient', () => {
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:8000/test',
         expect.objectContaining({
-          headers: expect.objectContaining({ 'User-Agent': 'my-app/1.0' }),
+          headers: expect.objectContaining({
+            'User-Agent': `my-app/1.0 ${CLIENT_USER_AGENT}`,
+          }),
         })
       );
+    });
+
+    it('reports the package version', () => {
+      expect(CLIENT_VERSION).toBe(packageJson.version);
+    });
+
+    it('never lets custom headers replace Authorization or Content-Type', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({}),
+      });
+
+      await createHttpClient().request(
+        {
+          method: 'GET',
+          path: 'http://localhost:8000/test',
+          headers: { authorization: 'other', 'content-type': 'text/plain' },
+        },
+        createApiKey('test-key')
+      );
+
+      const headers = new Headers(mockFetch.mock.calls[0]?.[1]?.headers);
+      expect(headers.get('authorization')).toBe('test-key');
+      expect(headers.get('content-type')).toBe('application/json');
     });
 
     it('should include custom headers', async () => {
@@ -161,6 +192,25 @@ describe('HttpClient', () => {
           }),
         })
       );
+    });
+  });
+
+  describe('authorization header', () => {
+    it('sends no Authorization header when no key is given (public routes)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ status: 200, data: 'Searchcraft is healthy.' }),
+      });
+
+      await createHttpClient().request({
+        method: 'GET',
+        path: 'http://localhost:8000/healthcheck',
+      });
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(Object.keys(headers).map((name) => name.toLowerCase())).not.toContain('authorization');
     });
   });
 
@@ -205,6 +255,22 @@ describe('HttpClient', () => {
           createApiKey('test-key')
         )
       ).rejects.toThrow(AuthenticationError);
+    });
+
+    it.each([401, 403])('keeps the status (%i) on the AuthenticationError', async (status) => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status,
+        headers: new Headers(),
+        json: async () => ({ status, data: 'denied' }),
+      });
+
+      const error = await createHttpClient()
+        .request({ method: 'GET', path: 'http://localhost:8000/test' }, createApiKey('k'))
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AuthenticationError);
+      expect(error).toMatchObject({ statusCode: status, message: 'denied' });
     });
 
     it('should throw NotFoundError on 404', async () => {
@@ -392,6 +458,46 @@ describe('HttpClient', () => {
       );
     });
 
+    it('sends only Accept: text/event-stream, replacing any Accept from custom headers', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/event-stream' }),
+        body: makeBodyStream(''),
+      });
+
+      await createHttpClient().stream(
+        {
+          method: 'POST',
+          path: 'http://localhost:8000/stream',
+          headers: { accept: 'application/json', ACCEPT: 'application/json', 'X-Custom': 'v' },
+        },
+        createApiKey('test-key')
+      );
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      const acceptHeaders = Object.entries(headers).filter(
+        ([name]) => name.toLowerCase() === 'accept'
+      );
+      expect(acceptHeaders).toEqual([['Accept', 'text/event-stream']]);
+      expect(new Headers(headers).get('accept')).toBe('text/event-stream');
+      expect(headers['X-Custom']).toBe('v');
+    });
+
+    it('sends no Authorization header when no key is given', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'text/event-stream' }),
+        body: makeBodyStream(''),
+      });
+
+      await createHttpClient().stream({ method: 'POST', path: 'http://localhost:8000/stream' });
+
+      const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(Object.keys(headers).map((name) => name.toLowerCase())).not.toContain('authorization');
+    });
+
     it('throws AuthenticationError on 401 and does not return a body', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
@@ -454,6 +560,170 @@ describe('HttpClient', () => {
           createApiKey('k')
         )
       ).rejects.toThrow(NetworkError);
+    });
+  });
+  describe('abort signal', () => {
+    // Mimics fetch: rejects with the signal's reason once the signal aborts.
+    const abortableFetch = () =>
+      mockFetch.mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          })
+      );
+
+    it('request rejects with RequestAbortedError when aborted mid-flight', async () => {
+      abortableFetch();
+      const controller = new AbortController();
+      const client = createHttpClient();
+
+      const pending = client.request(
+        { method: 'GET', path: 'http://localhost:8000/test', signal: controller.signal },
+        createApiKey('k')
+      );
+      controller.abort('stale');
+
+      const error = await pending.catch((e) => e);
+      expect(error).toBeInstanceOf(RequestAbortedError);
+      expect(error).not.toBeInstanceOf(NetworkError);
+      expect(error.reason).toBe('stale');
+    });
+
+    it('request does not call fetch when the signal is already aborted', async () => {
+      const client = createHttpClient();
+      await expect(
+        client.request(
+          { method: 'GET', path: 'http://localhost:8000/test', signal: AbortSignal.abort() },
+          createApiKey('k')
+        )
+      ).rejects.toThrow(RequestAbortedError);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('request still reports a timeout as NetworkError when a signal is supplied', async () => {
+      abortableFetch();
+      const client = createHttpClient();
+      const error = await client
+        .request(
+          {
+            method: 'GET',
+            path: 'http://localhost:8000/test',
+            timeout: 5,
+            signal: new AbortController().signal,
+          },
+          createApiKey('k')
+        )
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(NetworkError);
+      expect(error.message).toBe('Request timeout');
+    });
+
+    // The caller gives up after the timeout fired but before fetch settled.
+    const timeoutThenCallerAbortFetch = (controller: AbortController) =>
+      mockFetch.mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) => {
+            init.signal?.addEventListener('abort', () => {
+              controller.abort();
+              reject(init.signal?.reason);
+            });
+          })
+      );
+
+    it('request reports the timeout when it fires before a caller abort', async () => {
+      const controller = new AbortController();
+      timeoutThenCallerAbortFetch(controller);
+      const client = createHttpClient();
+
+      const error = await client
+        .request(
+          {
+            method: 'GET',
+            path: 'http://localhost:8000/test',
+            timeout: 5,
+            signal: controller.signal,
+          },
+          createApiKey('k')
+        )
+        .catch((e) => e);
+      expect(controller.signal.aborted).toBe(true);
+      expect(error).toBeInstanceOf(NetworkError);
+      expect(error.message).toBe('Request timeout');
+    });
+
+    it('request keeps an HTTP error when the caller aborts after it occurred', async () => {
+      const controller = new AbortController();
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        headers: new Headers(),
+        json: async () => {
+          controller.abort();
+          return { message: 'Server error' };
+        },
+      });
+      const client = createHttpClient();
+
+      await expect(
+        client.request(
+          { method: 'GET', path: 'http://localhost:8000/test', signal: controller.signal },
+          createApiKey('k')
+        )
+      ).rejects.toThrow(ApiError);
+    });
+
+    it('stream reports the timeout when it fires before a caller abort', async () => {
+      const controller = new AbortController();
+      timeoutThenCallerAbortFetch(controller);
+      const client = createHttpClient();
+
+      const error = await client
+        .stream(
+          {
+            method: 'POST',
+            path: 'http://localhost:8000/stream',
+            timeout: 5,
+            signal: controller.signal,
+          },
+          createApiKey('k')
+        )
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(NetworkError);
+      expect(error.message).toBe('Request timeout');
+    });
+
+    it('stream rejects with RequestAbortedError when aborted before the response', async () => {
+      abortableFetch();
+      const controller = new AbortController();
+      const client = createHttpClient();
+
+      const pending = client.stream(
+        { method: 'POST', path: 'http://localhost:8000/stream', signal: controller.signal },
+        createApiKey('k')
+      );
+      controller.abort();
+
+      await expect(pending).rejects.toThrow(RequestAbortedError);
+    });
+
+    it('stream passes a signal to fetch that aborts with the caller signal', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: new ReadableStream(),
+      });
+      const controller = new AbortController();
+      const client = createHttpClient();
+      await client.stream(
+        { method: 'POST', path: 'http://localhost:8000/stream', signal: controller.signal },
+        createApiKey('k')
+      );
+
+      const fetchSignal = mockFetch.mock.calls[0]?.[1]?.signal as AbortSignal;
+      expect(fetchSignal.aborted).toBe(false);
+      controller.abort();
+      expect(fetchSignal.aborted).toBe(true);
     });
   });
 });

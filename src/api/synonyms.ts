@@ -28,17 +28,18 @@ export class SynonymsApi {
 
   /**
    * Gets all synonyms for an index.
-   * Uses GET /index/:index/synonyms
+   * Uses GET /index/:index/synonyms with the ingest key: the engine requires
+   * `MODIFY_SYNONYMS` to read synonyms, which a read key does not carry.
    * @param indexName - The name of the index to retrieve synonyms for.
    * @returns A promise resolving to a map of synonym keys to their associated terms.
-   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
-   * @throws {AuthenticationError} When the API key is invalid or lacks read permissions.
+   * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
+   * @throws {AuthenticationError} When the API key is invalid or lacks synonym permissions.
    * @throws {NotFoundError} When the specified index does not exist.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async get(indexName: IndexName): Promise<SynonymsMap> {
-    const apiKey = getApiKey(this.config, 'read');
+    const apiKey = getApiKey(this.config, 'write');
     const path = `${this.config.endpointUrl}/index/${indexName}/synonyms`;
 
     const response = await this.httpClient.request<ApiResponse<SynonymsMap>>(

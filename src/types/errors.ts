@@ -18,11 +18,13 @@ export class SearchcraftError extends Error {
 }
 
 /**
- * Error thrown when authentication fails
+ * Error thrown when authentication fails: the server answered 401 (missing,
+ * unknown or inactive key, or a key without the permission the route needs)
+ * or 403. `statusCode` holds the status the server sent.
  */
 export class AuthenticationError extends SearchcraftError {
-  constructor(message = 'Authentication failed') {
-    super(message, 'AUTHENTICATION_ERROR', 401);
+  constructor(message = 'Authentication failed', statusCode = 401) {
+    super(message, 'AUTHENTICATION_ERROR', statusCode);
     this.name = 'AuthenticationError';
     Object.setPrototypeOf(this, AuthenticationError.prototype);
   }
@@ -61,6 +63,25 @@ export class NetworkError extends SearchcraftError {
     super(message, 'NETWORK_ERROR');
     this.name = 'NetworkError';
     Object.setPrototypeOf(this, NetworkError.prototype);
+  }
+}
+
+/**
+ * Error thrown when a request is cancelled by the caller through an
+ * `AbortSignal`. This is distinct from {@link NetworkError}, which reports
+ * timeouts and network failures: an abort is intentional, so callers will
+ * usually want to ignore it rather than surface it as a failure.
+ *
+ * The signal's `reason` (if any) is available as {@link RequestAbortedError.reason}.
+ */
+export class RequestAbortedError extends SearchcraftError {
+  constructor(
+    message = 'Request aborted',
+    public readonly reason?: unknown
+  ) {
+    super(message, 'REQUEST_ABORTED');
+    this.name = 'RequestAbortedError';
+    Object.setPrototypeOf(this, RequestAbortedError.prototype);
   }
 }
 

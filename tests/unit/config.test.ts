@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig, getApiKey, validateConfig } from '../../src/core/config';
+import { createConfig, getApiKey, getPublicApiKey, validateConfig } from '../../src/core/config';
 import { ConfigurationError, createApiKey } from '../../src/types/index';
 
 describe('config', () => {
@@ -35,6 +35,15 @@ describe('config', () => {
       expect(() => validateConfig(config)).toThrow(ConfigurationError);
     });
 
+    // fixtures/config/construction.json → CFG-020-admin-only
+    it('should accept adminKey only', () => {
+      const config = {
+        endpointUrl: 'http://localhost:8000',
+        adminKey: createApiKey('test-admin-key'),
+      };
+      expect(() => validateConfig(config)).not.toThrow();
+    });
+
     it('should accept ingestKey only', () => {
       const config = {
         endpointUrl: 'http://localhost:8000',
@@ -50,6 +59,30 @@ describe('config', () => {
         timeout: -1,
       };
       expect(() => validateConfig(config)).toThrow(ConfigurationError);
+    });
+  });
+
+  describe('custom headers', () => {
+    const withHeaders = (headers: Record<string, string>) => ({
+      endpointUrl: 'http://localhost:8000',
+      readKey: createApiKey('test-read-key'),
+      headers,
+    });
+
+    // fixtures/config/construction.json → CFG-004-authorization-header
+    it.each(['Authorization', 'authorization'])('rejects %s', (name) => {
+      expect(() => validateConfig(withHeaders({ [name]: 'other-key' }))).toThrow(
+        ConfigurationError
+      );
+    });
+
+    it('rejects names and values that are not valid HTTP, without printing the value', () => {
+      expect(() => validateConfig(withHeaders({ 'bad name': 'v' }))).toThrow(ConfigurationError);
+
+      const validate = () => validateConfig(withHeaders({ 'X-Token': 'secret\r\nX-Other: 1' }));
+      expect(validate).toThrow(ConfigurationError);
+      expect(validate).toThrow(/X-Token/);
+      expect(validate).not.toThrow(/secret/);
     });
   });
 
@@ -150,6 +183,27 @@ describe('config', () => {
       });
 
       expect(() => getApiKey(config, 'admin')).toThrow(ConfigurationError);
+    });
+  });
+
+  describe('getPublicApiKey', () => {
+    it('returns the read key when one is configured', () => {
+      const config = createConfig({
+        endpointUrl: 'http://localhost:8000',
+        readKey: createApiKey('test-read-key'),
+      });
+
+      expect(getPublicApiKey(config)).toBe('test-read-key');
+    });
+
+    it('returns undefined instead of failing when no read key is configured', () => {
+      const config = createConfig({
+        endpointUrl: 'http://localhost:8000',
+        ingestKey: createApiKey('test-ingest-key'),
+        adminKey: createApiKey('test-admin-key'),
+      });
+
+      expect(getPublicApiKey(config)).toBeUndefined();
     });
   });
 });

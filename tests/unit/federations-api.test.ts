@@ -1,14 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FederationApi } from '../../src/api/federations';
 import type { HttpClient } from '../../src/core/http';
-import type { Federation } from '../../src/types/index';
-import { createApiKey, createFederationName } from '../../src/types/index';
+import type { Federation, FederationRequest } from '../../src/types/index';
+import { ConfigurationError, createApiKey, createFederationName } from '../../src/types/index';
 
 describe('FederationApi', () => {
   const mockConfig = {
     endpointUrl: 'http://localhost:8000',
     readKey: createApiKey('test-read-key'),
     ingestKey: createApiKey('test-ingest-key'),
+    adminKey: createApiKey('test-admin-key'),
     timeout: 30000,
   };
 
@@ -16,6 +17,10 @@ describe('FederationApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   const mockFederation: Federation = {
     name: 'test_federation',
@@ -85,6 +90,15 @@ describe('FederationApi', () => {
         'test-read-key'
       );
     });
+
+    it('fails before sending when no read key is configured (no fallback to ingest)', async () => {
+      const api = new FederationApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.get(createFederationName('test_federation'))).rejects.toThrow(
+        new ConfigurationError('readKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
   });
 
   describe('delete', () => {
@@ -106,8 +120,17 @@ describe('FederationApi', () => {
           method: 'DELETE',
           path: 'http://localhost:8000/federation/old_federation',
         }),
-        'test-ingest-key'
+        'test-admin-key'
       );
+    });
+
+    it('fails before sending when no admin key is configured (no fallback to ingest)', async () => {
+      const api = new FederationApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(api.delete(createFederationName('news'))).rejects.toThrow(
+        new ConfigurationError('adminKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 
@@ -144,9 +167,12 @@ describe('FederationApi', () => {
 
   describe('create', () => {
     it('should create a federation via POST /federation', async () => {
+      // fixtures/requests/federations.json → OPS-040-create: the engine
+      // answers with the stored federation, not a message.
+      const stored: Federation = { ...mockFederation, name: 'global', friendly_name: 'Global' };
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
-        data: { status: 200, data: 'federation created' },
+        data: { status: 200, data: stored },
         headers: {},
       });
 
@@ -159,7 +185,7 @@ describe('FederationApi', () => {
 
       const result = await api.create(request);
 
-      expect(result).toBe('federation created');
+      expect(result).toEqual(stored);
       expect(mockHttpClient.request).toHaveBeenCalledWith(
         expect.objectContaining({
           method: 'POST',
@@ -169,13 +195,24 @@ describe('FederationApi', () => {
         'test-ingest-key'
       );
     });
+
+    it('fails before sending when no ingest key is configured (no fallback to admin)', async () => {
+      const api = new FederationApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.create({ name: 'news', friendly_name: 'News', index_configurations: [] })
+      ).rejects.toThrow(new ConfigurationError('ingestKey is required for this operation'));
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
   });
 
   describe('update', () => {
     it('should update a federation via PUT /federation/:name', async () => {
+      // fixtures/requests/federations.json → OPS-040-update
+      const stored: Federation = { ...mockFederation, name: 'global', friendly_name: 'Global' };
       vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
         status: 200,
-        data: { status: 200, data: 'federation updated' },
+        data: { status: 200, data: stored },
         headers: {},
       });
 
@@ -186,7 +223,9 @@ describe('FederationApi', () => {
         index_configurations: [{ name: 'products', weight_multiplier: 2.0 }],
       };
 
-      await api.update(createFederationName('global'), request);
+      const result = await api.update(createFederationName('global'), request);
+
+      expect(result).toEqual(stored);
 
       expect(mockHttpClient.request).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -194,7 +233,44 @@ describe('FederationApi', () => {
           path: 'http://localhost:8000/federation/global',
           body: request,
         }),
-        'test-ingest-key'
+        'test-admin-key'
+      );
+    });
+
+    it('fails before sending when no admin key is configured (no fallback to ingest)', async () => {
+      const api = new FederationApi({ ...mockConfig, adminKey: undefined }, mockHttpClient);
+
+      await expect(
+        api.update(createFederationName('news'), {
+          name: 'news',
+          friendly_name: 'News',
+          index_configurations: [],
+        })
+      ).rejects.toThrow(ConfigurationError);
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
+    });
+
+    it('sends ai_enabled as given, false included', async () => {
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: 'federation updated' },
+        headers: {},
+      });
+
+      const request: FederationRequest = {
+        name: 'news',
+        friendly_name: 'News',
+        index_configurations: [{ name: 'articles', weight_multiplier: 1.0 }],
+        ai_enabled: false,
+      };
+      await new FederationApi(mockConfig, mockHttpClient).update(
+        createFederationName('news'),
+        request
+      );
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({ method: 'PUT', body: request }),
+        'test-admin-key'
       );
     });
   });
@@ -238,8 +314,123 @@ describe('FederationApi', () => {
           method: 'GET',
           path: 'http://localhost:8000/federation/organization/org-1',
         }),
+        'test-ingest-key'
+      );
+    });
+  });
+
+  // fixtures/requests/federations.json → OPS-040-create-with-ai
+  describe('federation AI configuration (engine 0.12.0)', () => {
+    // Engine 0.12.0 answers with the stored federation; its ai block is the
+    // one sent, and the ingest key may see llm_api_key.
+    it('sends ai_enabled and ai with the ingest key and returns the stored federation', async () => {
+      const stored: Federation = {
+        name: 'news',
+        friendly_name: 'News',
+        created_at: '2026-12-01T12:00:00Z',
+        created_by: null,
+        last_modified: '2026-12-01T12:00:00Z',
+        last_modified_by: null,
+        organization_id: null,
+        index_configurations: [{ name: 'articles', weight_multiplier: 1.0 }],
+        ai_enabled: true,
+        ai: {
+          llm_provider: 'openai',
+          llm_api_key: 'sk-test',
+          intent_detection_model: 'gpt-4o-mini',
+          search_summary: { model: 'gpt-4o-mini' },
+        },
+      };
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: stored },
+        headers: {},
+      });
+
+      const request: FederationRequest = {
+        name: 'news',
+        friendly_name: 'News',
+        index_configurations: [{ name: 'articles', weight_multiplier: 1.0 }],
+        ai_enabled: true,
+        ai: {
+          llm_provider: 'openai',
+          llm_api_key: 'sk-test',
+          intent_detection_model: 'gpt-4o-mini',
+          search_summary: { model: 'gpt-4o-mini' },
+        },
+      };
+      const result = await new FederationApi(mockConfig, mockHttpClient).create(request);
+
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          method: 'POST',
+          path: 'http://localhost:8000/federation',
+          body: request,
+        }),
+        'test-ingest-key'
+      );
+      expect(result).toEqual(stored);
+    });
+
+    it('types a federation read with ai null', async () => {
+      const stored: Federation = { ...mockFederation, ai_enabled: false, ai: null };
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: stored },
+        headers: {},
+      });
+
+      const result = await new FederationApi(mockConfig, mockHttpClient).get(
+        createFederationName('test_federation')
+      );
+
+      expect(result.ai_enabled).toBe(false);
+      expect(result.ai).toBeNull();
+    });
+  });
+
+  // fixtures/requests/federations.json → OPS-033-federation-capabilities,
+  // fixtures/config/key-selection.json → KEY-010-federation-capabilities-uses-read-slot
+  describe('getCapabilities', () => {
+    it('GETs /federation/:name/capabilities with the read key and keeps every flag', async () => {
+      const capabilities = {
+        ai: {
+          enabled: true,
+          searchSummaryConfigured: true,
+          llmProviderConfigured: true,
+          llmModelConfigured: true,
+          semanticSearchConfigured: false,
+          intentDetectionModelConfigured: false,
+        },
+      };
+      vi.mocked(mockHttpClient.request).mockResolvedValueOnce({
+        status: 200,
+        data: { status: 200, data: capabilities },
+        headers: {},
+      });
+
+      const result = await new FederationApi(mockConfig, mockHttpClient).getCapabilities(
+        createFederationName('news')
+      );
+
+      expect(result).toEqual(capabilities);
+      expect(mockHttpClient.request).toHaveBeenLastCalledWith(
+        {
+          method: 'GET',
+          path: 'http://localhost:8000/federation/news/capabilities',
+          timeout: 30000,
+        },
         'test-read-key'
       );
+    });
+
+    it('fails before sending when no read key is configured', async () => {
+      const api = new FederationApi({ ...mockConfig, readKey: undefined }, mockHttpClient);
+
+      await expect(api.getCapabilities(createFederationName('news'))).rejects.toThrow(
+        new ConfigurationError('readKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 });

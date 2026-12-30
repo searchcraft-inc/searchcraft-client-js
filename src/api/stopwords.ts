@@ -26,17 +26,18 @@ export class StopwordsApi {
 
   /**
    * Gets all stopwords for an index.
-   * Uses GET /index/:index/stopwords
+   * Uses GET /index/:index/stopwords with the ingest key: the engine requires
+   * `MODIFY_STOP_WORDS` to read stopwords, which a read key does not carry.
    * @param indexName - The name of the index to retrieve stopwords for.
    * @returns A promise resolving to an array of stopword strings.
-   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
-   * @throws {AuthenticationError} When the API key is invalid or lacks read permissions.
+   * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
+   * @throws {AuthenticationError} When the API key is invalid or lacks stopword permissions.
    * @throws {NotFoundError} When the specified index does not exist.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async get(indexName: IndexName): Promise<string[]> {
-    const apiKey = getApiKey(this.config, 'read');
+    const apiKey = getApiKey(this.config, 'write');
     const path = `${this.config.endpointUrl}/index/${indexName}/stopwords`;
 
     const response = await this.httpClient.request<ApiResponse<string[]>>(
@@ -49,19 +50,20 @@ export class StopwordsApi {
 
   /**
    * Gets the engine's built-in stopword list for the index's language.
-   * Uses GET /index/:index/stopwords/default
+   * Uses GET /index/:index/stopwords/default with the ingest key: the engine
+   * requires `MODIFY_DOCUMENTS` for this route, which a read key does not carry.
    * These are the defaults the index starts from, distinct from the
    * customized list returned by {@link get}.
    * @param indexName - The name of the index.
    * @returns A promise resolving to the default stopwords for the index language.
-   * @throws {ConfigurationError} When `readKey` is not set in the client configuration.
-   * @throws {AuthenticationError} When the API key is invalid or lacks read permissions.
+   * @throws {ConfigurationError} When `ingestKey` is not set in the client configuration.
+   * @throws {AuthenticationError} When the API key is invalid or lacks write permissions.
    * @throws {NotFoundError} When the specified index does not exist.
    * @throws {ApiError} When the server returns a non-2xx response.
    * @throws {NetworkError} When the request times out or a network failure occurs.
    */
   async getDefaults(indexName: IndexName): Promise<string[]> {
-    const apiKey = getApiKey(this.config, 'read');
+    const apiKey = getApiKey(this.config, 'write');
     const path = `${this.config.endpointUrl}/index/${indexName}/stopwords/default`;
 
     const response = await this.httpClient.request<ApiResponse<string[]>>(

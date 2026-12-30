@@ -57,6 +57,28 @@ export interface MoreLikeThisQuery {
 }
 
 /**
+ * The body of a `semantic` clause: natural language, not query syntax.
+ */
+export interface SemanticClause {
+  readonly ctx: string;
+}
+
+/**
+ * Semantic query (engine 0.12.0 and later): finds documents matching the
+ * intent of a natural-language request, which an LLM turns into keywords.
+ *
+ * The read key must carry the `AI` add-on (`READ | AI`), otherwise the engine
+ * answers with an authentication error, and the index (or, on a federation
+ * search, the federation itself) needs `ai_enabled` and an `ai` block with an
+ * `intent_detection_model`. At most one `semantic` clause is allowed per
+ * request, it cannot be `mustnot`, and summaries reject it. The engine
+ * enforces these rules; the client sends the request as given.
+ */
+export interface SemanticQuery {
+  readonly semantic: SemanticClause;
+}
+
+/**
  * Query with occur parameter
  */
 export interface QueryWithOccur {
@@ -66,6 +88,7 @@ export interface QueryWithOccur {
   readonly dynamic?: BaseQuery;
   readonly term?: BaseQuery;
   readonly 'more-like-this'?: { readonly ctx: string };
+  readonly semantic?: SemanticClause;
 }
 
 /**
@@ -77,12 +100,14 @@ export type SearchQuery =
   | DynamicQuery
   | TermQuery
   | MoreLikeThisQuery
+  | SemanticQuery
   | QueryWithOccur
   | (FuzzyQuery & { readonly occur?: OccurMode })
   | (ExactQuery & { readonly occur?: OccurMode })
   | (DynamicQuery & { readonly occur?: OccurMode })
   | (TermQuery & { readonly occur?: OccurMode })
-  | (MoreLikeThisQuery & { readonly occur?: OccurMode });
+  | (MoreLikeThisQuery & { readonly occur?: OccurMode })
+  | (SemanticQuery & { readonly occur?: OccurMode });
 
 /**
  * Search options for pagination and sorting
@@ -117,13 +142,26 @@ export interface SearchOptions {
    * `must` or `mustnot` clause requires 0. Added in engine 0.11.0.
    */
   readonly minimum_number_should_match?: number;
+  /**
+   * Set to `false` to skip facet counting; the response then has no
+   * `facets`. Omit it to count facets as usual. Engine 0.12.0 and later.
+   */
+  readonly facets?: boolean;
+  /**
+   * How deep facet counts go. `1` returns top-level counts without
+   * `children`; omit it to include children. The engine accepts no other
+   * value and rejects one with a validation error; the client sends what it
+   * is given. Engine 0.12.0 and later.
+   */
+  readonly facet_depth?: number;
 }
 
 /**
  * Complete search request payload
  */
 export interface SearchRequest extends SearchOptions {
-  readonly query: SearchQuery | ReadonlyArray<QueryWithOccur>;
+  /** One clause, or an array of clauses combined by their `occur`. */
+  readonly query: SearchQuery | ReadonlyArray<SearchQuery>;
 }
 
 /**
@@ -159,14 +197,46 @@ export interface SearchHit<T = unknown> {
 }
 
 /**
+ * How the engine interpreted a `semantic` clause (engine 0.12.0 and later).
+ *
+ * Engine 0.12.0 sends all four members. They are optional so that code
+ * reading a block that lacks one checks for it instead of trusting a value
+ * that is not there.
+ */
+export interface SemanticSearchInfo {
+  /** The natural-language text the request sent. */
+  readonly original_query?: string;
+  /** The intent the LLM detected. */
+  readonly detected_intent?: string;
+  /** The keywords the intent was turned into for the keyword search. */
+  readonly bm25_keywords?: ReadonlyArray<string>;
+  /** Whether the detected intent came from the engine's cache. */
+  readonly intent_cached?: boolean;
+}
+
+/**
  * Search response data
  */
 export interface SearchResponseData<T = unknown> {
   readonly hits: ReadonlyArray<SearchHit<T>>;
+  /**
+   * Total number of matches, not the page size. On a semantic search it is
+   * the number of distinct documents in the fused candidate set.
+   */
   readonly count: number;
-  /** Time the search took, in seconds. */
+  /**
+   * Time the search took, in seconds. On a semantic search it excludes
+   * intent detection.
+   */
   readonly time_taken: number;
+  /**
+   * Facet counts. Absent when the index has no facet fields or the request
+   * set `facets: false`, and may be absent when nothing matched; entries have
+   * no `children` with `facet_depth: 1`.
+   */
   readonly facets?: ReadonlyArray<Facet>;
+  /** Present only when the request had a `semantic` clause (engine 0.12.0+). */
+  readonly semantic?: SemanticSearchInfo;
 }
 
 /**

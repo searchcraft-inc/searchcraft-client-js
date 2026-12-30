@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StopwordsApi } from '../../src/api/stopwords';
 import type { HttpClient } from '../../src/core/http';
-import { createApiKey, createIndexName } from '../../src/types/index';
+import { ConfigurationError, createApiKey, createIndexName } from '../../src/types/index';
 
 describe('StopwordsApi', () => {
   const mockConfig = {
@@ -15,6 +15,10 @@ describe('StopwordsApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   describe('get', () => {
     it('should get all stopwords for an index', async () => {
@@ -35,8 +39,17 @@ describe('StopwordsApi', () => {
           method: 'GET',
           path: 'http://localhost:8000/index/test-index/stopwords',
         }),
-        'test-read-key'
+        'test-ingest-key'
       );
+    });
+
+    it('fails before sending when no ingest key is configured (no fallback to read)', async () => {
+      const api = new StopwordsApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(api.get(createIndexName('test-index'))).rejects.toThrow(
+        new ConfigurationError('ingestKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
 
     it('should return an empty array when there are no stopwords', async () => {
@@ -147,8 +160,17 @@ describe('StopwordsApi', () => {
           method: 'GET',
           path: 'http://localhost:8000/index/test-index/stopwords/default',
         }),
-        'test-read-key'
+        'test-ingest-key'
       );
+    });
+
+    it('fails before sending when no ingest key is configured (no fallback to read)', async () => {
+      const api = new StopwordsApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(api.getDefaults(createIndexName('test-index'))).rejects.toThrow(
+        ConfigurationError
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
   });
 });

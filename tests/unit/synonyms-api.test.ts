@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SynonymsApi } from '../../src/api/synonyms';
 import type { HttpClient } from '../../src/core/http';
-import { createApiKey, createIndexName } from '../../src/types/index';
+import { ConfigurationError, createApiKey, createIndexName } from '../../src/types/index';
 
 describe('SynonymsApi', () => {
   const mockConfig = {
@@ -15,6 +15,10 @@ describe('SynonymsApi', () => {
     request: vi.fn(),
     stream: vi.fn(),
   };
+
+  beforeEach(() => {
+    vi.mocked(mockHttpClient.request).mockReset();
+  });
 
   describe('get', () => {
     it('should get all synonyms for an index', async () => {
@@ -35,8 +39,18 @@ describe('SynonymsApi', () => {
           method: 'GET',
           path: 'http://localhost:8000/index/test-index/synonyms',
         }),
-        'test-read-key'
+        'test-ingest-key'
       );
+    });
+
+    // fixtures/config/key-selection.json → KEY-010-synonyms-get-uses-ingest-slot
+    it('fails before sending when no ingest key is configured (no fallback to read)', async () => {
+      const api = new SynonymsApi({ ...mockConfig, ingestKey: undefined }, mockHttpClient);
+
+      await expect(api.get(createIndexName('test-index'))).rejects.toThrow(
+        new ConfigurationError('ingestKey is required for this operation')
+      );
+      expect(mockHttpClient.request).not.toHaveBeenCalled();
     });
 
     it('should return an empty map when there are no synonyms', async () => {

@@ -18,13 +18,19 @@ export const permissions = {
   MODIFY_SYNONYMS: 1 << 1,
   /** Add and remove stop words. */
   MODIFY_STOP_WORDS: 1 << 2,
-  /** Add and remove documents. */
+  /**
+   * Add and remove documents, commit and roll back, create and change
+   * federations, and replace or patch an existing index except its AI settings.
+   */
   MODIFY_DOCUMENTS: 1 << 3,
-  /** Create and delete indexes. */
+  /**
+   * Delete indexes, change their AI settings (`ai_enabled`, `ai`) and see their
+   * AI provider key. Creating an index needs every permission (`SUPER_USER`).
+   */
   MODIFY_INDEX: 1 << 4,
   /** Create, revoke and modify auth keys. */
   MODIFY_AUTH: 1 << 5,
-  /** Generate AI search summaries. */
+  /** Generate AI search summaries and run semantic searches. */
   LLM_RAG_SUMMARIES: 1 << 6,
   /** Perform LLM-expanded keyword searches. */
   LLM_EXPANDED_KEYWORD_SEARCH: 1 << 7,
@@ -35,19 +41,31 @@ export const permissions = {
 /**
  * Conventional permission masks.
  *
+ * `READ`, `INGEST`, `ADMIN` and `SUPER_USER` are levels: what a key can
+ * change. `AI` and `ANALYTICS` are add-ons for features a key can use on top
+ * of its level. Combine them with bitwise OR, e.g. `READ | AI` for a public key
+ * that can request AI summaries. Use `|`, not `+`: OR is safe to repeat, while
+ * `READ + READ` is `2`, a different permission.
+ *
  * `SUPER_USER` includes the AI and analytics bits, so it exceeds 255 — a key
  * permission is a number, never one of a fixed set of levels.
  */
 export const permissionPresets = {
   /** Search only, the conventional "read key" (1). */
   READ: permissions.SEARCH,
-  /** Search plus document, synonym and stop word writes (15). */
+  /**
+   * Search plus document, synonym and stop word writes, and replacing or
+   * patching an existing index except its AI settings (15).
+   */
   INGEST:
     permissions.SEARCH |
     permissions.MODIFY_SYNONYMS |
     permissions.MODIFY_STOP_WORDS |
     permissions.MODIFY_DOCUMENTS,
-  /** Ingest plus index and auth management (63). */
+  /**
+   * Ingest plus deleting indexes, changing their AI settings, and key
+   * management (63). Not enough to create an index: see `SUPER_USER`.
+   */
   ADMIN:
     permissions.SEARCH |
     permissions.MODIFY_SYNONYMS |
@@ -55,7 +73,13 @@ export const permissionPresets = {
     permissions.MODIFY_DOCUMENTS |
     permissions.MODIFY_INDEX |
     permissions.MODIFY_AUTH,
-  /** Every permission the engine defines, including AI and analytics. */
+  /**
+   * Every permission the engine defines, including AI and analytics (511).
+   * The engine lets such a key pass every permission check, read analytics
+   * across organizations, and create indexes, which no other key can do. Use
+   * it for self-hosted operations that need full access on purpose, and for
+   * the `adminKey` of a client that creates indexes; not for application keys.
+   */
   SUPER_USER:
     permissions.SEARCH |
     permissions.MODIFY_SYNONYMS |
@@ -66,6 +90,10 @@ export const permissionPresets = {
     permissions.LLM_RAG_SUMMARIES |
     permissions.LLM_EXPANDED_KEYWORD_SEARCH |
     permissions.READ_ANALYTICS,
+  /** Add-on: AI summaries and semantic search (64). */
+  AI: permissions.LLM_RAG_SUMMARIES,
+  /** Add-on: read the measure dashboards (256). */
+  ANALYTICS: permissions.READ_ANALYTICS,
 } as const;
 
 /**
