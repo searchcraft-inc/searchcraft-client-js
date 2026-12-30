@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 Brings the client in line with Searchcraft engine 0.12.0. Rule IDs refer to the
 Searchcraft client specification.
